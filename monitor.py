@@ -74,19 +74,30 @@ def verificar_citas(page):
     log("Click Autogestión servicios en línea con NAF...")
     click_por_texto(page, "Autogestión servicios en línea con NAF")
     
-    # Damos 6 segundos vitales para que la DIAN termine de cargar las opciones
-    log("⏳ Esperando 6 segundos a que se generen las listas...")
-    time.sleep(6)
+    log("⏳ Esperando a que aparezca el selector...")
+    time.sleep(4)
 
-    # 1. BARRIDO TOTAL: Extraemos el texto de TODOS los <select> de la página
+    # 1. HACER CLIC DIRECTO EN EL DESPLEGABLE PARA FORZAR QUE CARGUE LAS OPCIONES
+    try:
+        log("Haciendo clic en select.customSelect para abrir el menú...")
+        page.locator("select.customSelect").first.click(force=True)
+    except Exception as e:
+        log(f"No se pudo hacer clic directo: {e}")
+        try:
+            page.evaluate("document.querySelector('select.customSelect').click()")
+        except:
+            pass
+
+    # 2. Esperar a que el menú desplegado inyecte las opciones en el HTML
+    log("⏳ Esperando 4 segundos tras el clic...")
+    time.sleep(4)
+
+    # 3. Extraer las opciones ahora que el menú está 'abierto'
     textos_opciones = page.evaluate("""
         (() => {
             let selects = Array.from(document.querySelectorAll('select'));
             let todasLasOpciones = [];
-            
-            // Recorremos cada menú desplegable que haya en la página
             selects.forEach(select => {
-                // Sacamos el texto de cada una de sus opciones
                 let opciones = Array.from(select.options).map(opt => (opt.text || '').trim());
                 if (opciones.length > 0) {
                     todasLasOpciones.push(...opciones);
@@ -96,17 +107,14 @@ def verificar_citas(page):
         })()
     """)
 
-    log(f"📋 Total de opciones extraídas de todos los menús: {len(textos_opciones)}")
+    log(f"📋 Total de opciones extraídas tras el clic: {len(textos_opciones)}")
 
-    # 2. Búsqueda exacta de Medellín en todo lo extraído
     opciones_medellin = [op for op in textos_opciones if 'medellin' in op.lower() or 'medellín' in op.lower()]
 
     if opciones_medellin:
         log(f"✅ ¡Se encontró Medellín!: {opciones_medellin}")
     else:
-        # Mostramos una muestra de lo que SÍ encontró para saber exactamente qué está leyendo
-        muestras = textos_opciones[:10] if textos_opciones else "Ninguna opción cargada"
-        log(f"❌ No está Medellín. Muestra de lo leído: {muestras}")
+        log(f"❌ No está Medellín. Muestra de lo leído: {textos_opciones[:10]}")
 
     contenido = page.content()
     page.remove_listener("response", on_response)
@@ -115,7 +123,7 @@ def verificar_citas(page):
     sin_citas = MENSAJE_SIN_CITAS.lower() in contenido.lower() or modal_sin_citas["detectado"]
 
     return hay_medellin and not sin_citas
-
+    
 def main():
     from playwright.sync_api import sync_playwright
     
