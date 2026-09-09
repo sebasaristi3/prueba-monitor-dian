@@ -47,24 +47,11 @@ def click_por_texto(page, texto):
     """)
 
 def verificar_citas(page):
-    estado = {
-        "modal_detectado": False,
-        "ciudades_interceptadas": ""
-    }
+    modal_sin_citas = {"detectado": False}
 
     def on_response(response):
-        # 1. Detectar modal de error genérico
         if "_ModalSinCitas" in response.url:
-            estado["modal_detectado"] = True
-            
-        # 2. LA MAGIA: Interceptar CUALQUIER respuesta JSON/HTML que envíe el servidor de la DIAN tras los clics
-        if response.request.resource_type in ["fetch", "xhr"]:
-            try:
-                body = response.text()
-                if body:
-                    # Guardamos todo el texto crudo que llega del servidor
-                    estado["ciudades_interceptadas"] += body.lower()
-            except: pass
+            modal_sin_citas["detectado"] = True
 
     page.on("response", on_response)
 
@@ -87,24 +74,45 @@ def verificar_citas(page):
     log("Click Autogestión servicios en línea con NAF...")
     click_por_texto(page, "Autogestión servicios en línea con NAF")
     
-    # Pausa crítica: Damos tiempo a que la red capture la respuesta con las ciudades
-    log("⏳ Escuchando peticiones de red por 8 segundos...")
-    time.sleep(8)
-    
-    page.remove_listener("response", on_response)
-    contenido = page.content()
+    # Damos 6 segundos vitales para que la DIAN termine de cargar las opciones
+    log("⏳ Esperando 6 segundos a que se generen las listas...")
+    time.sleep(6)
 
-    # Evaluación: Buscamos Medellín tanto en la red interceptada como en el HTML de respaldo
-    texto_evaluar = estado["ciudades_interceptadas"] + contenido.lower()
-    
-    hay_medellin = "medellín" in texto_evaluar or "medellin" in texto_evaluar
-    
-    if hay_medellin:
-        log("✅ ¡Medellín detectado exitosamente (Vía Intercepción/HTML)!")
+    # 1. BARRIDO TOTAL: Extraemos el texto de TODOS los <select> de la página
+    textos_opciones = page.evaluate("""
+        (() => {
+            let selects = Array.from(document.querySelectorAll('select'));
+            let todasLasOpciones = [];
+            
+            // Recorremos cada menú desplegable que haya en la página
+            selects.forEach(select => {
+                // Sacamos el texto de cada una de sus opciones
+                let opciones = Array.from(select.options).map(opt => (opt.text || '').trim());
+                if (opciones.length > 0) {
+                    todasLasOpciones.push(...opciones);
+                }
+            });
+            return todasLasOpciones;
+        })()
+    """)
+
+    log(f"📋 Total de opciones extraídas de todos los menús: {len(textos_opciones)}")
+
+    # 2. Búsqueda exacta de Medellín en todo lo extraído
+    opciones_medellin = [op for op in textos_opciones if 'medellin' in op.lower() or 'medellín' in op.lower()]
+
+    if opciones_medellin:
+        log(f"✅ ¡Se encontró Medellín!: {opciones_medellin}")
     else:
-        log("❌ Medellín no está en las opciones cargadas por el servidor.")
+        # Mostramos una muestra de lo que SÍ encontró para saber exactamente qué está leyendo
+        muestras = textos_opciones[:10] if textos_opciones else "Ninguna opción cargada"
+        log(f"❌ No está Medellín. Muestra de lo leído: {muestras}")
 
-    sin_citas = MENSAJE_SIN_CITAS.lower() in contenido.lower() or estado["modal_detectado"]
+    contenido = page.content()
+    page.remove_listener("response", on_response)
+
+    hay_medellin = len(opciones_medellin) > 0
+    sin_citas = MENSAJE_SIN_CITAS.lower() in contenido.lower() or modal_sin_citas["detectado"]
 
     return hay_medellin and not sin_citas
 
@@ -141,8 +149,6 @@ def main():
                     enviar_telegram(mensaje_exito)
                 else:
                     log("❌ No está disponible Medellín.")
-                    # mensaje_prueba = f"🧪 *PRUEBA DIAN*\nMonitor ejecutándose correctamente (No está la opción Medellín).\n\n_Verificado: {ahora}_"
-                    # enviar_telegram(mensaje_prueba)
 
             except Exception as e:
                 log(f"⚠️ Error: {e}")
