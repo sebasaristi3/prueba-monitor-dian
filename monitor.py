@@ -74,25 +74,26 @@ def verificar_citas(page):
     log("Click Autogestión servicios en línea con NAF...")
     click_por_texto(page, "Autogestión servicios en línea con NAF")
     
-    log("⏳ Esperando a que aparezca el selector...")
-    time.sleep(4)
+    log("⏳ Esperando a que aparezca el campo de Trámite...")
+    time.sleep(5)
 
-    # 1. HACER CLIC DIRECTO EN EL DESPLEGABLE PARA FORZAR QUE CARGUE LAS OPCIONES
+    # 1. HACER CLIC EN EL CONTENEDOR VISIBLE (#control_204) EN LUGAR DEL SELECT OCULTO
     try:
-        log("Haciendo clic en select.customSelect para abrir el menú...")
-        page.locator("select.customSelect").first.click(force=True)
+        log("Haciendo clic en el contenedor visible #control_204...")
+        page.locator("#control_204").click(force=True)
     except Exception as e:
-        log(f"No se pudo hacer clic directo: {e}")
+        log(f"No se pudo hacer clic en el contenedor: {e}")
         try:
-            page.evaluate("document.querySelector('select.customSelect').click()")
+            # Plan B: Clic por JavaScript en el contenedor
+            page.evaluate("document.querySelector('#control_204').click()")
         except:
             pass
 
-    # 2. Esperar a que el menú desplegado inyecte las opciones en el HTML
-    log("⏳ Esperando 4 segundos tras el clic...")
+    # 2. Esperar a que el menú desplegado inyecte las opciones en el HTML tras el clic
+    log("⏳ Esperando 4 segundos tras el clic visual...")
     time.sleep(4)
 
-    # 3. Extraer las opciones ahora que el menú está 'abierto'
+    # 3. Extraer las opciones del <select> ahora que el contenedor fue activado
     textos_opciones = page.evaluate("""
         (() => {
             let selects = Array.from(document.querySelectorAll('select'));
