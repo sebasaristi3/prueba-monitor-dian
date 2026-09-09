@@ -7,10 +7,10 @@ TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 TELEGRAM_CHANNEL_ID = os.environ.get('TELEGRAM_CHANNEL_ID')
 
 # --- VARIABLES TWILIO (WHATSAPP) ---
-TWILIO_SID = os.environ.get("TWILIO_ACCOUNT_SID")
-TWILIO_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN")
-TWILIO_FROM = os.environ.get("TWILIO_FROM")
-WHATSAPP_TO = os.environ.get("WHATSAPP_TO")
+# TWILIO_SID = os.environ.get("TWILIO_ACCOUNT_SID")
+# TWILIO_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN")
+# TWILIO_FROM = os.environ.get("TWILIO_FROM")
+# WHATSAPP_TO = os.environ.get("WHATSAPP_TO")
 
 URL_DIAN          = "https://agendamiento.dian.gov.co/"
 MENSAJE_SIN_CITAS = "No se encontraron Especialidades relacionadas"
@@ -18,14 +18,10 @@ MENSAJE_SIN_CITAS = "No se encontraron Especialidades relacionadas"
 def log(msg): print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {msg}", flush=True)
 
 def enviar_telegram(texto):
-    # Creamos una lista con los chats a los que debe llegar el mensaje
     chats_destino = [TELEGRAM_CHAT_ID]
-    
-    # Si agregaste el ID del canal en Railway, lo suma a la lista
     if TELEGRAM_CHANNEL_ID:
          chats_destino.append(TELEGRAM_CHANNEL_ID)
          
-    # El bot recorre la lista y envía el mensaje a cada uno
     for chat in chats_destino:
         payload = json.dumps({
             "chat_id": chat, 
@@ -44,29 +40,28 @@ def enviar_telegram(texto):
         except Exception as e:
             print(f"Error enviando mensaje a {chat}: {e}")
 
-def enviar_whatsapp(texto):
-    # Si no configuraste Twilio en Railway, simplemente ignora esta función y no falla
-    if not TWILIO_SID or not TWILIO_TOKEN: return
-    
-    url = f"https://api.twilio.com/2010-04-01/Accounts/{TWILIO_SID}/Messages.json"
-    
-    data = urllib.parse.urlencode({
-        'To': WHATSAPP_TO,
-        'From': TWILIO_FROM,
-        'Body': texto
-    }).encode()
-    
-    auth_string = f"{TWILIO_SID}:{TWILIO_TOKEN}"
-    auth_base64 = base64.b64encode(auth_string.encode('ascii')).decode('ascii')
-    
-    req = urllib.request.Request(url, data=data)
-    req.add_header('Authorization', f'Basic {auth_base64}')
-    
-    try:
-        urllib.request.urlopen(req, timeout=10)
-        log("✅ Mensaje enviado por WhatsApp")
-    except Exception as e:
-        log(f"⚠️ Error enviando WhatsApp: {e}")
+# def enviar_whatsapp(texto):
+#     if not TWILIO_SID or not TWILIO_TOKEN: return
+#     
+#     url = f"https://api.twilio.com/2010-04-01/Accounts/{TWILIO_SID}/Messages.json"
+#     
+#     data = urllib.parse.urlencode({
+#         'To': WHATSAPP_TO,
+#         'From': TWILIO_FROM,
+#         'Body': texto
+#     }).encode()
+#     
+#     auth_string = f"{TWILIO_SID}:{TWILIO_TOKEN}"
+#     auth_base64 = base64.b64encode(auth_string.encode('ascii')).decode('ascii')
+#     
+#     req = urllib.request.Request(url, data=data)
+#     req.add_header('Authorization', f'Basic {auth_base64}')
+#     
+#     try:
+#         urllib.request.urlopen(req, timeout=10)
+#         log("✅ Mensaje enviado por WhatsApp")
+#     except Exception as e:
+#         log(f"⚠️ Error enviando WhatsApp: {e}")
 
 def click_por_texto(page, texto):
     page.evaluate(f"""
@@ -105,19 +100,36 @@ def verificar_citas(page):
     click_por_texto(page, "VIDEO")
     time.sleep(4)
 
-    log("Click DEVOLUCIONES...")
-    click_por_texto(page, "DEVOLUCIONES")
+    log("Click Autogestión servicios en línea con NAF...")
+    click_por_texto(page, "Autogestión servicios en línea con NAF")
     time.sleep(5)
+
+    # Desplegar la lista de opciones de "Trámite" o selector desplegable
+    log("Desplegando opciones del campo Trámite...")
+    page.evaluate("""
+        (() => {
+            const selects = Array.from(document.querySelectorAll('select, .select2-selection, [role="combobox"], div[class*="select"]'));
+            if (selects.length > 0) {
+                selects[0].click();
+            }
+        })()
+    """)
+    time.sleep(3)
 
     contenido = page.content()
     page.remove_listener("response", on_response)
+    
+    # Verificación específica de la presencia del texto "Medellín"
+    hay_medellin = "medellín" in contenido.lower() or "medellin" in contenido.lower()
+    
+    # Comprobar también que no aparezca el modal/mensaje genérico de error
     sin_citas = MENSAJE_SIN_CITAS.lower() in contenido.lower() or modal_sin_citas["detectado"]
-    return not sin_citas
+    
+    return hay_medellin and not sin_citas
 
 def main():
     from playwright.sync_api import sync_playwright
     
-    # El ciclo se repite 3 veces por cada ejecución de Railway
     for ciclo in range(3):
         ahora = (datetime.utcnow() - timedelta(hours=5)).strftime('%d/%m/%Y %H:%M:%S')
         log(f"🤖 Verificación iniciada (Ciclo {ciclo + 1}/3) — {ahora}")
@@ -136,37 +148,34 @@ def main():
             try:
                 hay_citas = verificar_citas(page)
                 if hay_citas:
-                    log("🚨 ¡HAY CITAS!")
+                    log("🚨 ¡Sí está la opción Medellín!")
                     
-                    # --- 1. MENSAJE PARA TELEGRAM (Con paso a paso detallado) ---
+                    # --- 1. MENSAJE PARA TELEGRAM ---
                     mensaje_exito = (
-                        f"🚨 *¡HAY CITAS EN LA DIAN!*\n\n"
+                        f"🚨 *Si esta la opción Medellín*\n\n"
                         f"Entra YA:\n{URL_DIAN}\n\n"
-                        f"📌 *Paso a paso:*\n"
-                        f"Agendar Cita -> Persona Natural -> Video Atención -> Devoluciones -> Seleccionar ciudad en lista desplegable del campo Trámite -> Siguiente -> Seleccionar fecha y hora -> Resolver Captcha + agregar cedula + aceptar condiciones -> Siguiente.\n\n"
+                        f"📌 *Trámite:* Autogestión servicios en línea con NAF\n"
                         f"⚠️ *¡Diligenciar información de forma RÁPIDA!*\n\n"
                         f"_Detectado: {ahora}_"
                     )
                     enviar_telegram(mensaje_exito)
                     
-                    # --- 2. MENSAJE PARA WHATSAPP (Plantilla preaprobada de Twilio) ---
-                    # Debe coincidir exactamente con la estructura de Twilio Sandbox
-                    mensaje_wa = f"Your appointment is coming up on DIAN at {URL_DIAN}"
-                    enviar_whatsapp(mensaje_wa)
+                    # --- 2. MENSAJE PARA WHATSAPP ---
+                    # mensaje_wa = f"Your appointment is coming up on Medellín at {URL_DIAN}"
+                    # enviar_whatsapp(mensaje_wa)
                     
                 else:
-                    log("❌ Sin citas.")
+                    log("❌ No está disponible Medellín.")
                     
                     # =================================================================
-                    # 🛠️ MODO PRUEBA: Notificaciones cuando NO hay citas.
-                    # Para APAGAR este spam, pon un '#' al inicio de las siguientes 3 líneas:
+                    # 🛠️ MODO PRUEBA: Notificaciones cuando NO está Medellín.
+                    # Descomentar estas líneas si deseas probar el envío de mensajes.
                     # =================================================================
-                    # mensaje_prueba = f"🧪 *PRUEBA DIAN*\nMonitor ejecutándose correctamente (Sin citas).\n\n_Verificado: {ahora}_"
+                    # mensaje_prueba = f"🧪 *PRUEBA DIAN*\nMonitor ejecutándose correctamente (No está la opción Medellín).\n\n_Verificado: {ahora}_"
                     # enviar_telegram(mensaje_prueba)
-                    # enviar_whatsapp("Prueba Monitor DIAN: Ejecutando sin citas.")
+                    # enviar_whatsapp("Prueba Monitor DIAN: Ejecutando sin opción Medellín.")
                     # =================================================================
 
-          
             except Exception as e:
                 log(f"⚠️ Error: {e}")
                 try: enviar_telegram(f"⚠️ *Error monitor DIAN*\n`{str(e)[:200]}`")
@@ -174,7 +183,6 @@ def main():
             finally:
                 browser.close()
                 
-        # Si NO es la última repetición (ciclo 2), espera 2 minutos exactos
         if ciclo < 2:
             log("⏳ Esperando 2 minutos para el siguiente ciclo...")
             time.sleep(120)
