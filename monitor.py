@@ -106,37 +106,72 @@ def verificar_citas(page):
 
     log("Desplegando opciones del campo Trámite...")
     
-    # 1. Hacer clic directo en el primer selector o div de lista
-    try:
-        page.evaluate("""
-            (() => {
-                const elementos = Array.from(document.querySelectorAll('select, div[id*="Trámite"], div[id*="Tramite"], .select2-selection'));
-                if (elementos.length > 0) elementos[0].click();
-            })()
-        """)
-    except:
-        pass
-        
-    time.sleep(2)
-    
-    # 2. Forzar apertura mediante teclado por si el clic no disparó el menú
-    page.keyboard.press("ArrowDown")
-    time.sleep(3)
-
-    # 3. Leer directamente todas las opciones <option> e ítems visibles del DOM
-    opciones_texto = page.evaluate("""
+    # 1. Forzar apertura de la lista en la página principal y en cualquier iframe
+    page.evaluate("""
         (() => {
-            const options = Array.from(document.querySelectorAll('option, select option, li'));
-            return options.map(o => o.innerText || o.textContent || '').join(' ');
+            // Función para hacer clic en el desplegable
+            const abrirSelect = (doc) => {
+                const elementos = Array.from(doc.querySelectorAll('select, .select2-selection, [role="combobox"], div[id*="Trámite"], div[id*="Tramite"]'));
+                elementos.forEach(el => {
+                    el.dispatchEvent(new MouseEvent('mousedown', {bubbles: true}));
+                    el.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+                });
+            };
+            
+            abrirSelect(document);
+            
+            // Buscar también dentro de los iframes
+            const iframes = Array.from(document.querySelectorAll('iframe'));
+            iframes.forEach(iframe => {
+                try {
+                    if (iframe.contentDocument) abrirSelect(iframe.contentDocument);
+                } catch(e) {}
+            });
         })()
     """)
     
-    contenido_completo = page.content() + " " + opciones_texto
+    time.sleep(4) # Tiempo clave para que se rendericen los ítems en pantalla
+
+    # 2. Extracción exhaustiva de opciones en todo el DOM e iframes
+    opciones = page.evaluate("""
+        (() => {
+            let lista = [];
+            const extraer = (doc) => {
+                const els = Array.from(doc.querySelectorAll('option, li, .select2-results__option, [role="option"]'));
+                els.forEach(e => {
+                    const txt = (e.innerText || e.textContent || '').trim();
+                    if (txt) lista.push(txt);
+                });
+            };
+
+            extraer(document);
+
+            const iframes = Array.from(document.querySelectorAll('iframe'));
+            iframes.forEach(iframe => {
+                try {
+                    if (iframe.contentDocument) extraer(iframe.contentDocument);
+                } catch(e) {}
+            });
+
+            return lista;
+        })()
+    """)
+
+    # 3. Registrar opciones detectadas para diagnóstico en Railway
+    log(f"📋 Total de opciones capturadas: {len(opciones)}")
+    if opciones:
+        # Mostrar algunas opciones filtradas para verificar en los logs
+        muestra = [op for op in opciones if any(c in op.lower() for c in ['medellin', 'medellín', 'bogotá', 'cali'])][:5]
+        log(f"🔎 Muestra de ciudades encontradas: {muestra}")
+
+    # 4. Evaluación flexible: Busca 'medellin' o 'medellín' en las opciones o en todo el HTML
+    contenido = page.content()
     page.remove_listener("response", on_response)
 
-    # 4. Comprobar existencia de la palabra Medellín
-    hay_medellin = "medellín" in contenido_completo.lower() or "medellin" in contenido_completo.lower()
-    sin_citas = MENSAJE_SIN_CITAS.lower() in contenido_completo.lower() or modal_sin_citas["detectado"]
+    hay_medellin = any("medellin" in op.lower() or "medellín" in op.lower() for op in opciones) or \
+                   ("medellín" in contenido.lower() or "medellin" in contenido.lower())
+
+    sin_citas = MENSAJE_SIN_CITAS.lower() in contenido.lower() or modal_sin_citas["detectado"]
 
     return hay_medellin and not sin_citas
     
