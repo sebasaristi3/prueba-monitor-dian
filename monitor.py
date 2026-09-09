@@ -106,33 +106,37 @@ def verificar_citas(page):
 
     log("Desplegando opciones del campo Trámite...")
     
-    # 1. Hacer clic para abrir el menú desplegable
+    # 1. Hacer clic directo en el primer selector o div de lista
     try:
-        page.click("select, .select2-selection, [role='combobox'], div[id*='select'], input[id*='select']", timeout=5000)
+        page.evaluate("""
+            (() => {
+                const elementos = Array.from(document.querySelectorAll('select, div[id*="Trámite"], div[id*="Tramite"], .select2-selection'));
+                if (elementos.length > 0) elementos[0].click();
+            })()
+        """)
     except:
-        click_por_texto(page, "Trámite")
+        pass
         
+    time.sleep(2)
+    
+    # 2. Forzar apertura mediante teclado por si el clic no disparó el menú
+    page.keyboard.press("ArrowDown")
     time.sleep(3)
 
-    # 2. Búsqueda directa e infalible dentro de todo el código de la página desplegada
-    # Captura absolutamente todo el texto visible e invisible del menú
-    hay_medellin = page.evaluate("""
+    # 3. Leer directamente todas las opciones <option> e ítems visibles del DOM
+    opciones_texto = page.evaluate("""
         (() => {
-            const textoCompleto = document.body.innerText || '';
-            const htmlCompleto = document.body.innerHTML || '';
-            
-            // Revisa si existe 'medellin' o 'medellín' en el texto o HTML cargado
-            const existeEnTexto = textoCompleto.toLowerCase().includes('medellín') || textoCompleto.toLowerCase().includes('medellin');
-            const existeEnHTML = htmlCompleto.toLowerCase().includes('medellín') || htmlCompleto.toLowerCase().includes('medellin');
-            
-            return existeEnTexto || existeEnHTML;
+            const options = Array.from(document.querySelectorAll('option, select option, li'));
+            return options.map(o => o.innerText || o.textContent || '').join(' ');
         })()
     """)
-
-    contenido = page.content()
+    
+    contenido_completo = page.content() + " " + opciones_texto
     page.remove_listener("response", on_response)
 
-    sin_citas = MENSAJE_SIN_CITAS.lower() in contenido.lower() or modal_sin_citas["detectado"]
+    # 4. Comprobar existencia de la palabra Medellín
+    hay_medellin = "medellín" in contenido_completo.lower() or "medellin" in contenido_completo.lower()
+    sin_citas = MENSAJE_SIN_CITAS.lower() in contenido_completo.lower() or modal_sin_citas["detectado"]
 
     return hay_medellin and not sin_citas
     
