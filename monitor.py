@@ -6,12 +6,6 @@ TELEGRAM_TOKEN   = os.environ["TELEGRAM_TOKEN"]
 TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 TELEGRAM_CHANNEL_ID = os.environ.get('TELEGRAM_CHANNEL_ID')
 
-# --- VARIABLES TWILIO (WHATSAPP) ---
-# TWILIO_SID = os.environ.get("TWILIO_ACCOUNT_SID")
-# TWILIO_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN")
-# TWILIO_FROM = os.environ.get("TWILIO_FROM")
-# WHATSAPP_TO = os.environ.get("WHATSAPP_TO")
-
 URL_DIAN          = "https://agendamiento.dian.gov.co/"
 MENSAJE_SIN_CITAS = "No se encontraron Especialidades relacionadas"
 
@@ -40,29 +34,6 @@ def enviar_telegram(texto):
         except Exception as e:
             print(f"Error enviando mensaje a {chat}: {e}")
 
-# def enviar_whatsapp(texto):
-#     if not TWILIO_SID or not TWILIO_TOKEN: return
-#     
-#     url = f"https://api.twilio.com/2010-04-01/Accounts/{TWILIO_SID}/Messages.json"
-#     
-#     data = urllib.parse.urlencode({
-#         'To': WHATSAPP_TO,
-#         'From': TWILIO_FROM,
-#         'Body': texto
-#     }).encode()
-#     
-#     auth_string = f"{TWILIO_SID}:{TWILIO_TOKEN}"
-#     auth_base64 = base64.b64encode(auth_string.encode('ascii')).decode('ascii')
-#     
-#     req = urllib.request.Request(url, data=data)
-#     req.add_header('Authorization', f'Basic {auth_base64}')
-#     
-#     try:
-#         urllib.request.urlopen(req, timeout=10)
-#         log("✅ Mensaje enviado por WhatsApp")
-#     except Exception as e:
-#         log(f"⚠️ Error enviando WhatsApp: {e}")
-
 def click_por_texto(page, texto):
     page.evaluate(f"""
         (() => {{
@@ -76,11 +47,24 @@ def click_por_texto(page, texto):
     """)
 
 def verificar_citas(page):
-    modal_sin_citas = {"detectado": False}
+    estado = {
+        "modal_detectado": False,
+        "ciudades_interceptadas": ""
+    }
 
     def on_response(response):
+        # 1. Detectar modal de error genérico
         if "_ModalSinCitas" in response.url:
-            modal_sin_citas["detectado"] = True
+            estado["modal_detectado"] = True
+            
+        # 2. LA MAGIA: Interceptar CUALQUIER respuesta JSON/HTML que envíe el servidor de la DIAN tras los clics
+        if response.request.resource_type in ["fetch", "xhr"]:
+            try:
+                body = response.text()
+                if body:
+                    # Guardamos todo el texto crudo que llega del servidor
+                    estado["ciudades_interceptadas"] += body.lower()
+            except: pass
 
     page.on("response", on_response)
 
@@ -103,41 +87,27 @@ def verificar_citas(page):
     log("Click Autogestión servicios en línea con NAF...")
     click_por_texto(page, "Autogestión servicios en línea con NAF")
     
-    log("⏳ Esperando 5 segundos a que se pueble la lista de Trámites...")
-    time.sleep(5)
-
-    # 1. Localizamos directamente el select dentro del contenedor #control_204
-    select_locator = page.locator("#control_204 select.customSelect")
-
-    opciones_medellin = []
+    # Pausa crítica: Damos tiempo a que la red capture la respuesta con las ciudades
+    log("⏳ Escuchando peticiones de red por 8 segundos...")
+    time.sleep(8)
     
-    # 2. Verificamos que el select exista y extraemos las opciones de forma nativa
-    if select_locator.count() > 0:
-        # Extraemos el texto de todas las opciones <option> asociadas a este <select> específico
-        todas_las_opciones = select_locator.evaluate("el => Array.from(el.options).map(o => o.text)")
-        
-        log(f"📋 Opciones en el select de Trámite: {len(todas_las_opciones)}")
-        if todas_las_opciones:
-            log(f"🔎 Muestra: {todas_las_opciones[:3]}...")
-            
-        # Filtramos buscando Medellín
-        opciones_medellin = [op for op in todas_las_opciones if 'medellin' in op.lower() or 'medellín' in op.lower()]
-    else:
-        log("❌ No se encontró el contenedor #control_204 con la lista desplegable.")
-
-    if opciones_medellin:
-        log(f"✅ ¡Se encontró Medellín!: {opciones_medellin}")
-    else:
-        log("❌ No está Medellín en las opciones de este trámite.")
-
-    contenido = page.content()
     page.remove_listener("response", on_response)
+    contenido = page.content()
 
-    hay_medellin = len(opciones_medellin) > 0
-    sin_citas = MENSAJE_SIN_CITAS.lower() in contenido.lower() or modal_sin_citas["detectado"]
+    # Evaluación: Buscamos Medellín tanto en la red interceptada como en el HTML de respaldo
+    texto_evaluar = estado["ciudades_interceptadas"] + contenido.lower()
+    
+    hay_medellin = "medellín" in texto_evaluar or "medellin" in texto_evaluar
+    
+    if hay_medellin:
+        log("✅ ¡Medellín detectado exitosamente (Vía Intercepción/HTML)!")
+    else:
+        log("❌ Medellín no está en las opciones cargadas por el servidor.")
+
+    sin_citas = MENSAJE_SIN_CITAS.lower() in contenido.lower() or estado["modal_detectado"]
 
     return hay_medellin and not sin_citas
-    
+
 def main():
     from playwright.sync_api import sync_playwright
     
@@ -161,7 +131,6 @@ def main():
                 if hay_citas:
                     log("🚨 ¡Sí está la opción Medellín!")
                     
-                    # --- 1. MENSAJE PARA TELEGRAM ---
                     mensaje_exito = (
                         f"🚨 *Si esta la opción Medellín*\n\n"
                         f"Entra YA:\n{URL_DIAN}\n\n"
@@ -170,27 +139,13 @@ def main():
                         f"_Detectado: {ahora}_"
                     )
                     enviar_telegram(mensaje_exito)
-                    
-                    # --- 2. MENSAJE PARA WHATSAPP ---
-                    # mensaje_wa = f"Your appointment is coming up on Medellín at {URL_DIAN}"
-                    # enviar_whatsapp(mensaje_wa)
-                    
                 else:
                     log("❌ No está disponible Medellín.")
-                    
-                    # =================================================================
-                    # 🛠️ MODO PRUEBA: Notificaciones cuando NO está Medellín.
-                    # Descomentar estas líneas si deseas probar el envío de mensajes.
-                    # =================================================================
                     # mensaje_prueba = f"🧪 *PRUEBA DIAN*\nMonitor ejecutándose correctamente (No está la opción Medellín).\n\n_Verificado: {ahora}_"
                     # enviar_telegram(mensaje_prueba)
-                    # enviar_whatsapp("Prueba Monitor DIAN: Ejecutando sin opción Medellín.")
-                    # =================================================================
 
             except Exception as e:
                 log(f"⚠️ Error: {e}")
-                try: enviar_telegram(f"⚠️ *Error monitor DIAN*\n`{str(e)[:200]}`")
-                except: pass
             finally:
                 browser.close()
                 
