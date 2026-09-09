@@ -102,75 +102,43 @@ def verificar_citas(page):
 
     log("Click Autogestión servicios en línea con NAF...")
     click_por_texto(page, "Autogestión servicios en línea con NAF")
-    time.sleep(5)
-
-    log("Desplegando opciones del campo Trámite...")
     
-    # 1. Forzar apertura de la lista en la página principal y en cualquier iframe
-    page.evaluate("""
+    # 1. Esperar a que el selector exacto de la imagen aparezca en el DOM
+    log("Esperando a que cargue la lista select.customSelect...")
+    try:
+        page.wait_for_selector("select.customSelect", timeout=10000)
+    except:
+        time.sleep(5)
+
+    # 2. Extraer los textos e información de todas las opciones <option> dentro del <select>
+    opciones_select = page.evaluate("""
         (() => {
-            // Función para hacer clic en el desplegable
-            const abrirSelect = (doc) => {
-                const elementos = Array.from(doc.querySelectorAll('select, .select2-selection, [role="combobox"], div[id*="Trámite"], div[id*="Tramite"]'));
-                elementos.forEach(el => {
-                    el.dispatchEvent(new MouseEvent('mousedown', {bubbles: true}));
-                    el.dispatchEvent(new MouseEvent('click', {bubbles: true}));
-                });
-            };
-            
-            abrirSelect(document);
-            
-            // Buscar también dentro de los iframes
-            const iframes = Array.from(document.querySelectorAll('iframe'));
-            iframes.forEach(iframe => {
-                try {
-                    if (iframe.contentDocument) abrirSelect(iframe.contentDocument);
-                } catch(e) {}
-            });
-        })()
-    """)
-    
-    time.sleep(4) # Tiempo clave para que se rendericen los ítems en pantalla
-
-    # 2. Extracción exhaustiva de opciones en todo el DOM e iframes
-    opciones = page.evaluate("""
-        (() => {
-            let lista = [];
-            const extraer = (doc) => {
-                const els = Array.from(doc.querySelectorAll('option, li, .select2-results__option, [role="option"]'));
-                els.forEach(e => {
-                    const txt = (e.innerText || e.textContent || '').trim();
-                    if (txt) lista.push(txt);
-                });
-            };
-
-            extraer(document);
-
-            const iframes = Array.from(document.querySelectorAll('iframe'));
-            iframes.forEach(iframe => {
-                try {
-                    if (iframe.contentDocument) extraer(iframe.contentDocument);
-                } catch(e) {}
-            });
-
-            return lista;
+            const select = document.querySelector('select.customSelect') || document.querySelector('#control_204 select');
+            if (!select) return [];
+            return Array.from(select.options).map(opt => ({
+                text: (opt.text || opt.innerText || '').trim(),
+                value: opt.value
+            }));
         })()
     """)
 
-    # 3. Registrar opciones detectadas para diagnóstico en Railway
-    log(f"📋 Total de opciones capturadas: {len(opciones)}")
-    if opciones:
-        # Mostrar algunas opciones filtradas para verificar en los logs
-        muestra = [op for op in opciones if any(c in op.lower() for c in ['medellin', 'medellín', 'bogotá', 'cali'])][:5]
-        log(f"🔎 Muestra de ciudades encontradas: {muestra}")
+    log(f"📋 Total de opciones en select.customSelect: {len(opciones_select)}")
 
-    # 4. Evaluación flexible: Busca 'medellin' o 'medellín' en las opciones o en todo el HTML
+    # 3. Filtrar y verificar si alguna opción contiene la palabra 'medellin' o 'medellín'
+    opciones_medellin = [
+        opt['text'] for opt in opciones_select 
+        if 'medellin' in opt['text'].lower() or 'medellín' in opt['text'].lower()
+    ]
+
+    if opciones_medellin:
+        log(f"✅ ¡Opciones de Medellín encontradas!: {opciones_medellin}")
+    else:
+        log("❌ No se encontró ninguna opción que contenga Medellín en la lista.")
+
     contenido = page.content()
     page.remove_listener("response", on_response)
 
-    hay_medellin = any("medellin" in op.lower() or "medellín" in op.lower() for op in opciones) or \
-                   ("medellín" in contenido.lower() or "medellin" in contenido.lower())
-
+    hay_medellin = len(opciones_medellin) > 0
     sin_citas = MENSAJE_SIN_CITAS.lower() in contenido.lower() or modal_sin_citas["detectado"]
 
     return hay_medellin and not sin_citas
