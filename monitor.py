@@ -103,41 +103,37 @@ def verificar_citas(page):
     log("Click Autogestión servicios en línea con NAF...")
     click_por_texto(page, "Autogestión servicios en línea con NAF")
     
-    log("⏳ Esperando 5 segundos a que cargue el formulario...")
+    log("⏳ Esperando 5 segundos a que se pueble la lista de Trámites...")
     time.sleep(5)
 
-    log("Haciendo clic real con el cursor en el menú desplegable...")
-    # Usamos los localizadores nativos de Playwright para forzar un clic físico real
-    try:
-        if page.locator("select.customSelect").is_visible():
-            page.locator("select.customSelect").click(force=True)
-        elif page.locator("#control_204").is_visible():
-            page.locator("#control_204").click(force=True)
-        else:
-            page.locator("text=Trámite").first.click(force=True)
-    except Exception as e:
-        log(f"Aviso de clic: {e}")
-        pass
-        
-    log("Esperando 3 segundos a que la lista baje visualmente...")
-    time.sleep(3)
+    # 1. Localizamos directamente el select dentro del contenedor #control_204
+    select_locator = page.locator("#control_204 select.customSelect")
 
-    # Ahora que la lista está obligatoriamente desplegada en pantalla, 
-    # extraemos ABSOLUTAMENTE TODO el HTML de la página.
+    opciones_medellin = []
+    
+    # 2. Verificamos que el select exista y extraemos las opciones de forma nativa
+    if select_locator.count() > 0:
+        # Extraemos el texto de todas las opciones <option> asociadas a este <select> específico
+        todas_las_opciones = select_locator.evaluate("el => Array.from(el.options).map(o => o.text)")
+        
+        log(f"📋 Opciones en el select de Trámite: {len(todas_las_opciones)}")
+        if todas_las_opciones:
+            log(f"🔎 Muestra: {todas_las_opciones[:3]}...")
+            
+        # Filtramos buscando Medellín
+        opciones_medellin = [op for op in todas_las_opciones if 'medellin' in op.lower() or 'medellín' in op.lower()]
+    else:
+        log("❌ No se encontró el contenedor #control_204 con la lista desplegable.")
+
+    if opciones_medellin:
+        log(f"✅ ¡Se encontró Medellín!: {opciones_medellin}")
+    else:
+        log("❌ No está Medellín en las opciones de este trámite.")
+
     contenido = page.content()
     page.remove_listener("response", on_response)
 
-    # Buscar "medellín" en el texto en bruto de la página
-    hay_medellin = "medellín" in contenido.lower() or "medellin" in contenido.lower()
-    
-    if hay_medellin:
-        log("✅ ¡Se encontró Medellín en el HTML desplegado!")
-    else:
-        # Extraemos texto visible para el log y saber qué hay en pantalla
-        texto_visible = page.locator("body").inner_text()
-        muestras = [linea.strip() for linea in texto_visible.split('\n') if 'Cali' in linea or 'Bogotá' in linea][:3]
-        log(f"❌ No está Medellín. Lo visible en pantalla es: {muestras}")
-
+    hay_medellin = len(opciones_medellin) > 0
     sin_citas = MENSAJE_SIN_CITAS.lower() in contenido.lower() or modal_sin_citas["detectado"]
 
     return hay_medellin and not sin_citas
