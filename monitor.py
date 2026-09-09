@@ -104,27 +104,36 @@ def verificar_citas(page):
     click_por_texto(page, "Autogestión servicios en línea con NAF")
     time.sleep(5)
 
-    # Desplegar la lista de opciones de "Trámite" o selector desplegable
+    # Forzar la apertura y extracción de todas las opciones del desplegable de Trámite
     log("Desplegando opciones del campo Trámite...")
-    page.evaluate("""
-        (() => {
-            const selects = Array.from(document.querySelectorAll('select, .select2-selection, [role="combobox"], div[class*="select"]'));
-            if (selects.length > 0) {
-                selects[0].click();
-            }
-        })()
-    """)
-    time.sleep(3)
+    
+    # 1. Hacer clic directamente sobre el campo de texto o la flecha del desplegable
+    try:
+        page.click("select, .select2-selection, [role='combobox'], div[id*='select'], input[id*='select']", timeout=5000)
+    except:
+        click_por_texto(page, "Trámite")
+        
+    time.sleep(4) # Esperar a que las opciones bajen y se rendericen
 
+    # 2. Extraer todo el texto visible del DOM tras desplegar
     contenido = page.content()
     page.remove_listener("response", on_response)
+
+    # 3. Buscar mediante evaluación de JavaScript todas las opciones presentes en elementos <option>, <li> o divs de listas
+    opciones = page.evaluate("""
+        (() => {
+            const elementos = Array.from(document.querySelectorAll('option, li, .select2-results__option, [role="option"]'));
+            return elementos.map(e => (e.innerText || '').trim()).filter(t => t.length > 0);
+        })()
+    """)
     
-    # Verificación específica de la presencia del texto "Medellín"
-    hay_medellin = "medellín" in contenido.lower() or "medellin" in contenido.lower()
-    
-    # Comprobar también que no aparezca el modal/mensaje genérico de error
+    log(f"📋 Opciones detectadas en la lista: {opciones[:5]}... (Total: {len(opciones)})")
+
+    # 4. Verificar si CUALQUIER opción contiene "medellin" o "medellín" como subcadena
+    hay_medellin = any("medellin" in op.lower() or "medellín" in op.lower() for op in opciones) or ("medellin" in contenido.lower() or "medellín" in contenido.lower())
+
     sin_citas = MENSAJE_SIN_CITAS.lower() in contenido.lower() or modal_sin_citas["detectado"]
-    
+
     return hay_medellin and not sin_citas
 
 def main():
