@@ -104,38 +104,38 @@ def verificar_citas(page):
     click_por_texto(page, "Autogestión servicios en línea con NAF")
     time.sleep(5)
 
-    # Forzar la apertura y extracción de todas las opciones del desplegable de Trámite
     log("Desplegando opciones del campo Trámite...")
     
-    # 1. Hacer clic directamente sobre el campo de texto o la flecha del desplegable
+    # 1. Hacer clic para abrir el menú desplegable
     try:
         page.click("select, .select2-selection, [role='combobox'], div[id*='select'], input[id*='select']", timeout=5000)
     except:
         click_por_texto(page, "Trámite")
         
-    time.sleep(4) # Esperar a que las opciones bajen y se rendericen
+    time.sleep(3)
 
-    # 2. Extraer todo el texto visible del DOM tras desplegar
-    contenido = page.content()
-    page.remove_listener("response", on_response)
-
-    # 3. Buscar mediante evaluación de JavaScript todas las opciones presentes en elementos <option>, <li> o divs de listas
-    opciones = page.evaluate("""
+    # 2. Búsqueda directa e infalible dentro de todo el código de la página desplegada
+    # Captura absolutamente todo el texto visible e invisible del menú
+    hay_medellin = page.evaluate("""
         (() => {
-            const elementos = Array.from(document.querySelectorAll('option, li, .select2-results__option, [role="option"]'));
-            return elementos.map(e => (e.innerText || '').trim()).filter(t => t.length > 0);
+            const textoCompleto = document.body.innerText || '';
+            const htmlCompleto = document.body.innerHTML || '';
+            
+            // Revisa si existe 'medellin' o 'medellín' en el texto o HTML cargado
+            const existeEnTexto = textoCompleto.toLowerCase().includes('medellín') || textoCompleto.toLowerCase().includes('medellin');
+            const existeEnHTML = htmlCompleto.toLowerCase().includes('medellín') || htmlCompleto.toLowerCase().includes('medellin');
+            
+            return existeEnTexto || existeEnHTML;
         })()
     """)
-    
-    log(f"📋 Opciones detectadas en la lista: {opciones[:5]}... (Total: {len(opciones)})")
 
-    # 4. Verificar si CUALQUIER opción contiene "medellin" o "medellín" como subcadena
-    hay_medellin = any("medellin" in op.lower() or "medellín" in op.lower() for op in opciones) or ("medellin" in contenido.lower() or "medellín" in contenido.lower())
+    contenido = page.content()
+    page.remove_listener("response", on_response)
 
     sin_citas = MENSAJE_SIN_CITAS.lower() in contenido.lower() or modal_sin_citas["detectado"]
 
     return hay_medellin and not sin_citas
-
+    
 def main():
     from playwright.sync_api import sync_playwright
     
