@@ -103,41 +103,41 @@ def verificar_citas(page):
     log("Click Autogestión servicios en línea con NAF...")
     click_por_texto(page, "Autogestión servicios en línea con NAF")
     
-    # 1. EL SECRETO: Pausa larga. El servidor de la DIAN toma tiempo en procesar
-    # la especialidad seleccionada y devolver la lista de ciudades.
-    log("⏳ Esperando 8 segundos a que el servidor envíe las ciudades...")
-    time.sleep(8)
+    log("⏳ Esperando 5 segundos a que cargue el formulario...")
+    time.sleep(5)
 
-    # 2. Clic de seguridad: Algunas veces la lista necesita un clic para 'despertar'
+    log("Haciendo clic real con el cursor en el menú desplegable...")
+    # Usamos los localizadores nativos de Playwright para forzar un clic físico real
     try:
-        page.evaluate("document.querySelector('div#control_204').click()")
-        time.sleep(2)
-    except: pass
+        if page.locator("select.customSelect").is_visible():
+            page.locator("select.customSelect").click(force=True)
+        elif page.locator("#control_204").is_visible():
+            page.locator("#control_204").click(force=True)
+        else:
+            page.locator("text=Trámite").first.click(force=True)
+    except Exception as e:
+        log(f"Aviso de clic: {e}")
+        pass
+        
+    log("Esperando 3 segundos a que la lista baje visualmente...")
+    time.sleep(3)
 
-    # 3. Extraer absolutamente todas las etiquetas <option> de la página sin importar su clase
-    opciones_detectadas = page.evaluate("""
-        (() => {
-            let options = Array.from(document.querySelectorAll('option'));
-            return options.map(o => (o.innerText || o.textContent || '').trim()).filter(t => t !== '');
-        })()
-    """)
-
-    log(f"📋 Total de etiquetas <option> en la página: {len(opciones_detectadas)}")
-    if opciones_detectadas:
-        log(f"🔎 Muestra leída: {opciones_detectadas[:5]}")
-
-    # 4. Filtrar opciones que contengan Medellín
-    opciones_medellin = [op for op in opciones_detectadas if 'medellin' in op.lower() or 'medellín' in op.lower()]
-
-    if opciones_medellin:
-        log(f"✅ ¡Se encontró Medellín!: {opciones_medellin}")
-    else:
-        log("❌ No se encontró la palabra Medellín en la lista actual.")
-
+    # Ahora que la lista está obligatoriamente desplegada en pantalla, 
+    # extraemos ABSOLUTAMENTE TODO el HTML de la página.
     contenido = page.content()
     page.remove_listener("response", on_response)
 
-    hay_medellin = len(opciones_medellin) > 0
+    # Buscar "medellín" en el texto en bruto de la página
+    hay_medellin = "medellín" in contenido.lower() or "medellin" in contenido.lower()
+    
+    if hay_medellin:
+        log("✅ ¡Se encontró Medellín en el HTML desplegado!")
+    else:
+        # Extraemos texto visible para el log y saber qué hay en pantalla
+        texto_visible = page.locator("body").inner_text()
+        muestras = [linea.strip() for linea in texto_visible.split('\n') if 'Cali' in linea or 'Bogotá' in linea][:3]
+        log(f"❌ No está Medellín. Lo visible en pantalla es: {muestras}")
+
     sin_citas = MENSAJE_SIN_CITAS.lower() in contenido.lower() or modal_sin_citas["detectado"]
 
     return hay_medellin and not sin_citas
