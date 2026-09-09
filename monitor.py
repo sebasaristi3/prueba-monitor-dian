@@ -103,37 +103,36 @@ def verificar_citas(page):
     log("Click Autogestión servicios en línea con NAF...")
     click_por_texto(page, "Autogestión servicios en línea con NAF")
     
-    # 1. Esperar a que el selector exacto de la imagen aparezca en el DOM
-    log("Esperando a que cargue la lista select.customSelect...")
-    try:
-        page.wait_for_selector("select.customSelect", timeout=10000)
-    except:
-        time.sleep(5)
+    # 1. EL SECRETO: Pausa larga. El servidor de la DIAN toma tiempo en procesar
+    # la especialidad seleccionada y devolver la lista de ciudades.
+    log("⏳ Esperando 8 segundos a que el servidor envíe las ciudades...")
+    time.sleep(8)
 
-    # 2. Extraer los textos e información de todas las opciones <option> dentro del <select>
-    opciones_select = page.evaluate("""
+    # 2. Clic de seguridad: Algunas veces la lista necesita un clic para 'despertar'
+    try:
+        page.evaluate("document.querySelector('div#control_204').click()")
+        time.sleep(2)
+    except: pass
+
+    # 3. Extraer absolutamente todas las etiquetas <option> de la página sin importar su clase
+    opciones_detectadas = page.evaluate("""
         (() => {
-            const select = document.querySelector('select.customSelect') || document.querySelector('#control_204 select');
-            if (!select) return [];
-            return Array.from(select.options).map(opt => ({
-                text: (opt.text || opt.innerText || '').trim(),
-                value: opt.value
-            }));
+            let options = Array.from(document.querySelectorAll('option'));
+            return options.map(o => (o.innerText || o.textContent || '').trim()).filter(t => t !== '');
         })()
     """)
 
-    log(f"📋 Total de opciones en select.customSelect: {len(opciones_select)}")
+    log(f"📋 Total de etiquetas <option> en la página: {len(opciones_detectadas)}")
+    if opciones_detectadas:
+        log(f"🔎 Muestra leída: {opciones_detectadas[:5]}")
 
-    # 3. Filtrar y verificar si alguna opción contiene la palabra 'medellin' o 'medellín'
-    opciones_medellin = [
-        opt['text'] for opt in opciones_select 
-        if 'medellin' in opt['text'].lower() or 'medellín' in opt['text'].lower()
-    ]
+    # 4. Filtrar opciones que contengan Medellín
+    opciones_medellin = [op for op in opciones_detectadas if 'medellin' in op.lower() or 'medellín' in op.lower()]
 
     if opciones_medellin:
-        log(f"✅ ¡Opciones de Medellín encontradas!: {opciones_medellin}")
+        log(f"✅ ¡Se encontró Medellín!: {opciones_medellin}")
     else:
-        log("❌ No se encontró ninguna opción que contenga Medellín en la lista.")
+        log("❌ No se encontró la palabra Medellín en la lista actual.")
 
     contenido = page.content()
     page.remove_listener("response", on_response)
