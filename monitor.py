@@ -38,43 +38,67 @@ def verificar_citas(page):
     log("Click RUT y orientación TAC...")
     click_por_texto(page, "RUT y orientación TAC")
     
-    log("⏳ Esperando 5 segundos a que se cargue la lista...")
-    time.sleep(5)
+    log("⏳ Esperando 4 segundos a que aparezca el campo Trámite...")
+    time.sleep(4)
 
-    # Diagnóstico profundo de TODOS los select existentes en el DOM
-    radiografia_selects = page.evaluate("""
+    # HACEMOS CLIC EN EL CONTENEDOR DE TRÁMITE PARA ABRIRLO
+    log("Haciendo clic en la caja desplegable de 'Trámite'...")
+    page.evaluate("""
+        (() => {
+            // Buscamos el elemento que contenga la etiqueta "Trámite" o su caja de selección asociada
+            const labels = Array.from(document.querySelectorAll('*'));
+            const tramitLabel = labels.find(e => (e.innerText || '').trim() === 'Trámite');
+            if (tramitLabel) {
+                // Buscamos el contenedor o select más cercano debajo de la etiqueta Trámite
+                const contenedor = tramitLabel.nextElementSibling || tramitLabel.parentElement.querySelector('select, .customSelect, div');
+                if (contenedor) contenedor.click();
+            }
+            // Plan de respaldo: hacer clic en cualquier select visible que tenga más de 1 opción
+            const selects = Array.from(document.querySelectorAll('select'));
+            selects.forEach(s => {
+                if (s.options.length <= 2) {
+                    s.click();
+                }
+            });
+        })()
+    """)
+    
+    log("⏳ Esperando 2 segundos tras abrir el menú...")
+    time.sleep(2)
+
+    # Diagnóstico profundo de todos los select y elementos visuales tras la apertura
+    radiografia = page.evaluate("""
         (() => {
             let selects = Array.from(document.querySelectorAll('select'));
             return selects.map((sel, index) => {
                 let opciones = Array.from(sel.options).map(opt => (opt.text || '').trim());
                 return {
                     indice: index,
-                     id: sel.id || 'sin-id',
+                    id: sel.id || 'sin-id',
                     clases: sel.className || 'sin-clase',
-                    total_opciones: opciones.length,
                     opciones: opciones
                 };
             });
         })()
     """)
 
-    log(f" radiografía de todos los <select> encontrados en la página:")
-    for item in radiografia_selects:
-        log(f"   - Select [{item['indice']}] ID: '{item['id']}' | Clases: '{item['clases']}' | Opciones: {item['opciones']}")
+    log("Radiografía de selects tras abrir el menú:")
+    for item in radiografia:
+        log(f"   - Select [{item['indice']}] Clases: '{item['clases']}' | Opciones: {item['opciones']}")
 
-    # También revisamos si las opciones están pintadas en elementos visuales de lista (li / div) por si es un componente personalizado
+    # Capturamos también cualquier elemento de lista flotante (li / div) que haya aparecido en pantalla
     elementos_visuales = page.evaluate("""
         (() => {
-            let items = Array.from(document.querySelectorAll('ul li, .dropdown-item, .ui-dropdown-item'));
+            let items = Array.from(document.querySelectorAll('li, .dropdown-item, .ui-dropdown-item, option'));
             return items.map(el => el.innerText.trim()).filter(t => t.length > 0);
         })()
     """)
-    log(f"🔎 [DIAGNÓSTICO VISUAL] Elementos de lista encontrados en pantalla: {elementos_visuales[:10]}")
+    log(f"🔎 [DIAGNÓSTICO VISUAL] Textos encontrados en elementos de lista: {elementos_visuales}")
 
 def main():
     from playwright.sync_api import sync_playwright
     
-    log("🤖 Iniciando diagnóstico de selectores...")
+    log("🤖 Iniciando prueba con apertura de menú...")
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
@@ -93,7 +117,7 @@ def main():
         finally:
             browser.close()
 
-    log("✅ Diagnóstico de selectores finalizado.")
+    log("✅ Prueba finalizada.")
 
 if __name__ == "__main__":
     main()
