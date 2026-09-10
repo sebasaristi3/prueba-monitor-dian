@@ -49,7 +49,7 @@ def verificar_citas(page):
                 let opciones = Array.from(sel.options).map(opt => (opt.text || '').trim());
                 return {
                     indice: index,
-v                     id: sel.id || 'sin-id',
+                     id: sel.id || 'sin-id',
                     clases: sel.className || 'sin-clase',
                     total_opciones: opciones.length,
                     opciones: opciones
