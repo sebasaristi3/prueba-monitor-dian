@@ -9,7 +9,6 @@ TELEGRAM_CHANNEL_ID = os.environ.get("TELEGRAM_CHANNEL_ID")
 URL_DIAN          = "https://agendamiento.dian.gov.co/"
 MENSAJE_SIN_CITAS = "No se encontraron Especialidades relacionadas"
 
-# Palabra clave que deseas buscar en las opciones (puede ser ciudad, trámite, etc.)
 CONCEPTO_A_BUSCAR = "medellín" 
 
 def log(msg):
@@ -37,82 +36,83 @@ def enviar_telegram(texto):
         except Exception as e:
             print(f"Error enviando mensaje a {chat}: {e}")
 
-def click_por_texto(page, texto):
-    # Función que ya comprobamos que logra avanzar los pasos correctamente
-    page.evaluate(f"""
-        (() => {{
-            const all = Array.from(document.querySelectorAll('*'));
-            const el = all.find(e => {{
-                const r = e.getBoundingClientRect();
-                return r.width > 0 && r.height > 0 && (e.innerText||'').trim().includes('{texto}');
-            }});
-            if (el) el.dispatchEvent(new MouseEvent('click', {{bubbles:true, cancelable:true}}));
-        }})()
-    """)
+def click_seguro(page, texto):
+    log(f"Buscando y haciendo clic en '{texto}'...")
+    try:
+        # Usamos el localizador nativo de Playwright con espera de visibilidad real
+        loc = page.get_by_text(texto, exact=False).first
+        loc.wait_for(state="visible", timeout=15000)
+        loc.scroll_into_view_if_needed()
+        loc.click(force=True)
+        log(f"   ↳ Clic exitoso en '{texto}'")
+    except Exception as e:
+        log(f"   ⚠️ Error haciendo clic en '{texto}': {e}")
+        raise e
 
 def verificar_citas(page):
     log("Cargando página de la DIAN...")
     page.goto(URL_DIAN, wait_until="domcontentloaded", timeout=60000)
     time.sleep(3)
 
-    log("Click Agendar cita...")
-    click_por_texto(page, "Agendar cita")
+    click_seguro(page, "Agendar cita")
     time.sleep(3)
 
-    log("Click PERSONA NATURAL...")
-    click_por_texto(page, "PERSONA NATURAL")
+    click_seguro(page, "Persona Natural")
     time.sleep(3)
 
-    log("Click VIDEO...")
-    click_por_texto(page, "VIDEO")
+    click_seguro(page, "Videoatención")
     time.sleep(3)
 
-    log("Click Autogestión servicios en línea con NAF...")
-    click_por_texto(page, "Autogestión servicios en línea con NAF")
-
-    log("⏳ Esperando a que el servidor pueble las opciones en la lista (esperando más de 5)...")
+    # El paso crítico que activaba el formulario final
+    click_seguro(page, "Autogestión servicios en línea con NAF")
     
-    # NUEVA LÓGICA: Esperamos hasta que exista un <select> con más de 5 opciones.
-    # Esto garantiza que el servidor ya inyectó la información dinámica completa.
+    log("⏳ Esperando a que aparezca el campo de selección en el DOM...")
+    
+    # Esperamos a que aparezca cualquier elemento interactivo de selección o select
     try:
-        page.wait_for_function("""
-            () => {
-                const selects = Array.from(document.querySelectorAll('select'));
-                // Retorna true solo cuando encuentra una lista con más de 5 opciones
-                return selects.some(s => s.options.length > 5);
-            }
-        """, timeout=15000)
-        log("✅ Las opciones dinámicas se han poblado en el DOM.")
-    except Exception:
-        log("⚠️ Tiempo de espera agotado. La lista no se pobló con más de 5 opciones.")
+        page.wait_for_selector("select, .customSelect, [id*='control']", state="attached", timeout=15000)
+        log("✅ Contenedor de selección detectado.")
+    except Exception as e:
+        log(f"⚠️ El contenedor de selección no apareció: {e}")
 
-    # Extraemos el texto de la lista poblada
+    # Breve pausa para asegurar que el DOM termine de renderizar las opciones internas
+    time.sleep(4)
+
+    # Extracción amplia: busca en <select> nativos o en elementos de lista personalizados
     opciones_extraidas = page.evaluate("""
         (() => {
-            const selects = Array.from(document.querySelectorAll('select'));
             let todas = [];
-            for (let s of selects) {
-                // Buscamos el select que tiene la data inyectada (más de 5 opciones)
-                if (s.options.length > 5) {
-                    todas = Array.from(s.options).map(o => (o.text || '').trim()).filter(t => t !== '');
-                    break; 
-                }
+            
+            // 1. Intentar buscar en <select> tradicionales
+            const selects = Array.from(document.querySelectorAll('select'));
+            selects.forEach(s => {
+                const opts = Array.from(s.options).map(o => (o.text || '').trim()).filter(t => t !== '');
+                todas.push(...opts);
+            });
+
+            // 2. Si no hay selects o están vacíos, buscar en elementos visuales de listas desplegables
+            if (todas.length <= 1) {
+                const elementosLista = Array.from(document.querySelectorAll('li, .dropdown-item, .ui-dropdown-item, option'));
+                elementosLista.forEach(el => {
+                    const txt = (el.innerText || '').trim();
+                    if (txt && txt.length > 1) todas.push(txt);
+                });
             }
-            return todas;
+
+            return Array.from(new Set(todas));
         })()
     """)
 
-    log(f"📋 Total de opciones extraídas: {len(opciones_extraidas)}")
+    log(f"📋 Total de opciones/textos extraídos: {len(opciones_extraidas)}")
     if opciones_extraidas:
-        log(f"🔎 Muestra de opciones: {opciones_extraidas[:5]}...")
+        log(f"🔎 Muestra: {opciones_extraidas[:8]}...")
 
-    # Buscamos el concepto general (ignorando mayúsculas/tildes)
     opciones_encontradas = [op for op in opciones_extraidas if CONCEPTO_A_BUSCAR.lower() in op.lower().replace('í', 'i')]
 
     if opciones_encontradas:
-        log(f"✅ ¡Se encontró el concepto buscado!: {opciones_encontradas}")
+        log(f"✅ ¡Se encontró la opción buscada!: {opciones_encontradas}")
     else:
-        log(f"❌ El concepto '{CONCEPTO_A_BUSCAR}' no está disponible en las opciones actuales.")
+        log(f"❌ La opción '{CONCEPTO_A_BUSCAR}' no está disponible actualmente.")
 
     hay_concepto = len(opciones_encontradas) > 0
     
@@ -156,7 +156,7 @@ def main():
                     log(f"Monitor ejecutado: No está {CONCEPTO_A_BUSCAR}.")
 
             except Exception as e:
-                log(f"⚠️ Error en ciclo: {e}")
+                log(f"⚠️ Error crítico en ciclo: {e}")
             finally:
                 browser.close()
                 
