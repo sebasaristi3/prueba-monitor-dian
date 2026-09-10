@@ -37,68 +37,63 @@ def verificar_citas(page):
 
     log("Click RUT y orientación TAC...")
     click_por_texto(page, "RUT y orientación TAC")
-    
-    log("⏳ Esperando 4 segundos a que aparezca el campo Trámite...")
     time.sleep(4)
 
-    # HACEMOS CLIC EN EL CONTENEDOR DE TRÁMITE PARA ABRIRLO
-    log("Haciendo clic en la caja desplegable de 'Trámite'...")
-    page.evaluate("""
-        (() => {
-            // Buscamos el elemento que contenga la etiqueta "Trámite" o su caja de selección asociada
-            const labels = Array.from(document.querySelectorAll('*'));
-            const tramitLabel = labels.find(e => (e.innerText || '').trim() === 'Trámite');
-            if (tramitLabel) {
-                // Buscamos el contenedor o select más cercano debajo de la etiqueta Trámite
-                const contenedor = tramitLabel.nextElementSibling || tramitLabel.parentElement.querySelector('select, .customSelect, div');
-                if (contenedor) contenedor.click();
-            }
-            // Plan de respaldo: hacer clic en cualquier select visible que tenga más de 1 opción
-            const selects = Array.from(document.querySelectorAll('select'));
-            selects.forEach(s => {
-                if (s.options.length <= 2) {
-                    s.click();
-                }
-            });
-        })()
-    """)
+    log("🖱️ Abriendo el menú desplegable de 'Trámite'...")
     
-    log("⏳ Esperando 2 segundos tras abrir el menú...")
-    time.sleep(2)
+    # 1. Hacemos clic físico/real sobre el componente visual de Trámite
+    try:
+        # Buscamos el elemento contenedor debajo del texto Trámite y le hacemos clic nativo
+        tramite_box = page.locator("xpath=//*[contains(text(), 'Trámite')]/following::*[self::div or self::span or self::input][1]")
+        tramite_box.click(force=True)
+        log("   ↳ Clic enviado al contenedor de Trámite.")
+    except Exception as e:
+        log(f"   ⚠️ No se pudo hacer clic por XPath: {e}")
+        # Intento de respaldo vía JS
+        page.evaluate("""
+            (() => {
+                const elementos = Array.from(document.querySelectorAll('*'));
+                const t = elementos.find(e => (e.innerText || '').trim() === 'Trámite');
+                if (t && t.nextElementSibling) t.nextElementSibling.click();
+            })()
+        """)
 
-    # Diagnóstico profundo de todos los select y elementos visuales tras la apertura
-    radiografia = page.evaluate("""
+    log("⏳ Esperando 3 segundos a que se renderice el menú flotante...")
+    time.sleep(3)
+
+    # 2. Extraemos todo el texto visible que haya aparecido en la capa flotante/desplegada
+    opciones_visuales = page.evaluate("""
         (() => {
-            let selects = Array.from(document.querySelectorAll('select'));
-            return selects.map((sel, index) => {
-                let opciones = Array.from(sel.options).map(opt => (opt.text || '').trim());
-                return {
-                    indice: index,
-                    id: sel.id || 'sin-id',
-                    clases: sel.className || 'sin-clase',
-                    opciones: opciones
-                };
-            });
+            // Buscamos contenedores típicos de menús desplegables (listas, popups, dropdowns)
+            const selectores = 'li, [role="option"], .ui-dropdown-item, .dropdown-item, div.item, .mat-option';
+            const items = Array.from(document.querySelectorAll(selectores));
+            
+            // Si encuentra ítems específicos de menú
+            let textos = items.map(el => el.innerText.trim()).filter(t => t.length > 2);
+            
+            // Si no, escaneamos todos los divs visibles en la capa superior del DOM
+            if (textos.length === 0) {
+                const todos = Array.from(document.querySelectorAll('div, span'));
+                textos = todos
+                    .filter(el => {
+                        const style = window.getComputedStyle(el);
+                        const r = el.getBoundingClientRect();
+                        return style.display !== 'none' && style.visibility !== 'hidden' && r.height > 0 && r.height < 60 && r.width > 100;
+                    })
+                    .map(el => el.innerText.trim())
+                    .filter(t => t.includes('RUT') || t.includes('Inscripción') || t.includes('Orientación') || t.includes('Libros'));
+            }
+            
+            return Array.from(new Set(textos));
         })()
     """)
 
-    log("Radiografía de selects tras abrir el menú:")
-    for item in radiografia:
-        log(f"   - Select [{item['indice']}] Clases: '{item['clases']}' | Opciones: {item['opciones']}")
-
-    # Capturamos también cualquier elemento de lista flotante (li / div) que haya aparecido en pantalla
-    elementos_visuales = page.evaluate("""
-        (() => {
-            let items = Array.from(document.querySelectorAll('li, .dropdown-item, .ui-dropdown-item, option'));
-            return items.map(el => el.innerText.trim()).filter(t => t.length > 0);
-        })()
-    """)
-    log(f"🔎 [DIAGNÓSTICO VISUAL] Textos encontrados en elementos de lista: {elementos_visuales}")
+    log(f"📋 [DIAGNÓSTICO FINAL] Opciones visuales capturadas: {opciones_visuales}")
 
 def main():
     from playwright.sync_api import sync_playwright
     
-    log("🤖 Iniciando prueba con apertura de menú...")
+    log("🤖 Iniciando captura de componentes visuales...")
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
@@ -117,7 +112,7 @@ def main():
         finally:
             browser.close()
 
-    log("✅ Prueba finalizada.")
+    log("✅ Captura finalizada.")
 
 if __name__ == "__main__":
     main()
