@@ -39,47 +39,49 @@ def verificar_citas(page):
     click_por_texto(page, "RUT y orientación TAC")
     time.sleep(4)
 
-    log("🖱️ Abriendo el menú desplegable de 'Trámite'...")
+    log("🖱️ Preparando el Clic Humano en 'Trámite'...")
     
+    # ESTRATEGIA DE COORDENADAS (Tu idea)
     try:
-        # LA CORRECCIÓN: Usamos .first antes de .click() para evitar el strict mode violation
-        tramite_box = page.locator("xpath=//*[contains(text(), 'Trámite')]/following::*[self::div or self::span or self::input]").first
-        tramite_box.click(force=True)
-        log("   ↳ Clic exitoso en el contenedor de Trámite.")
+        # 1. Buscamos la etiqueta visual que dice exactamente "Trámite"
+        etiqueta = page.locator("text=Trámite").last
+        caja = etiqueta.bounding_box()
+        
+        if caja:
+            # 2. Calculamos las coordenadas: Centro de la palabra y 35 píxeles hacia abajo (donde visualmente está la caja)
+            x_click = caja["x"] + (caja["width"] / 2)
+            y_click = caja["y"] + caja["height"] + 35
+            
+            log(f"   ↳ Etiqueta encontrada. Moviendo ratón físico a X={x_click}, Y={y_click}")
+            
+            # 3. Realizamos un clic a nivel de hardware del sistema (ignora si está oculto en el DOM)
+            page.mouse.click(x_click, y_click)
+            log("   ↳ ¡Clic humano ejecutado!")
+        else:
+            log("   ⚠️ No se pudo calcular la posición de la palabra Trámite.")
     except Exception as e:
-        log(f"   ⚠️ No se pudo hacer clic: {e}")
-        # Plan B de contingencia por JS
-        page.evaluate("""
-            (() => {
-                const elementos = Array.from(document.querySelectorAll('*'));
-                const t = elementos.find(e => (e.innerText || '').trim() === 'Trámite');
-                if (t && t.nextElementSibling) t.nextElementSibling.click();
-            })()
-        """)
+        log(f"   ⚠️ Falló el cálculo de coordenadas: {e}")
 
-    log("⏳ Esperando 3 segundos a que se renderice el menú flotante...")
+    log("⏳ Esperando 3 segundos a que se dibuje el menú tras el clic...")
     time.sleep(3)
 
-    # Extraemos todo el texto visible que haya aparecido tras el clic
+    # Extraemos TODO el texto de los elementos de lista que ahora deben estar visibles
     opciones_visuales = page.evaluate("""
         (() => {
-            // Buscamos contenedores típicos de listas desplegables
             const selectores = 'li, [role="option"], .ui-dropdown-item, .dropdown-item, .mat-option';
             const items = Array.from(document.querySelectorAll(selectores));
-            
             let textos = items.map(el => el.innerText.trim()).filter(t => t.length > 2);
             
-            // Si el selector anterior no captura, extraemos textos de las cajas recién aparecidas
             if (textos.length === 0) {
                 const todos = Array.from(document.querySelectorAll('div, span'));
                 textos = todos
                     .filter(el => {
                         const style = window.getComputedStyle(el);
                         const r = el.getBoundingClientRect();
-                        return style.display !== 'none' && style.visibility !== 'hidden' && r.height > 0 && r.height < 60 && r.width > 100;
+                        return style.display !== 'none' && style.visibility !== 'hidden' && r.height > 10 && r.height < 60 && r.width > 100;
                     })
                     .map(el => el.innerText.trim())
-                    .filter(t => t.includes('RUT') || t.includes('Inscripción') || t.includes('Orientación') || t.includes('Libros'));
+                    .filter(t => t.includes('RUT') || t.includes('Inscripción') || t.includes('Libros') || t.includes('TAC'));
             }
             
             return Array.from(new Set(textos));
@@ -91,7 +93,7 @@ def verificar_citas(page):
 def main():
     from playwright.sync_api import sync_playwright
     
-    log("🤖 Iniciando captura visual corregida...")
+    log("🤖 Iniciando prueba con Clic Humano (Coordenadas)...")
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
