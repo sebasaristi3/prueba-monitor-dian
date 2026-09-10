@@ -38,29 +38,43 @@ def verificar_citas(page):
     log("Click RUT y orientación TAC...")
     click_por_texto(page, "RUT y orientación TAC")
     
-    log("⏳ Esperando 5 segundos a que se cargue la lista de Trámite...")
+    log("⏳ Esperando 5 segundos a que se cargue la lista...")
     time.sleep(5)
 
-    textos_opciones = page.evaluate("""
+    # Diagnóstico profundo de TODOS los select existentes en el DOM
+    radiografia_selects = page.evaluate("""
         (() => {
             let selects = Array.from(document.querySelectorAll('select'));
-            let todasLasOpciones = [];
-            selects.forEach(select => {
-                let opciones = Array.from(select.options).map(opt => (opt.text || '').trim());
-                if (opciones.length > 0) {
-                    todasLasOpciones.push(...opciones);
-                }
+            return selects.map((sel, index) => {
+                let opciones = Array.from(sel.options).map(opt => (opt.text || '').trim());
+                return {
+                    indice: index,
+v                     id: sel.id || 'sin-id',
+                    clases: sel.className || 'sin-clase',
+                    total_opciones: opciones.length,
+                    opciones: opciones
+                };
             });
-            return Array.from(new Set(todasLasOpciones)).filter(t => t !== '');
         })()
     """)
 
-    log(f"🔎 [DIAGNÓSTICO] Opciones exactas leídas en la lista: {textos_opciones}")
+    log(f" radiografía de todos los <select> encontrados en la página:")
+    for item in radiografia_selects:
+        log(f"   - Select [{item['indice']}] ID: '{item['id']}' | Clases: '{item['clases']}' | Opciones: {item['opciones']}")
+
+    # También revisamos si las opciones están pintadas en elementos visuales de lista (li / div) por si es un componente personalizado
+    elementos_visuales = page.evaluate("""
+        (() => {
+            let items = Array.from(document.querySelectorAll('ul li, .dropdown-item, .ui-dropdown-item'));
+            return items.map(el => el.innerText.trim()).filter(t => t.length > 0);
+        })()
+    """)
+    log(f"🔎 [DIAGNÓSTICO VISUAL] Elementos de lista encontrados en pantalla: {elementos_visuales[:10]}")
 
 def main():
     from playwright.sync_api import sync_playwright
     
-    log("🤖 Verificación de diagnóstico iniciada...")
+    log("🤖 Iniciando diagnóstico de selectores...")
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
@@ -79,7 +93,7 @@ def main():
         finally:
             browser.close()
 
-    log("✅ Diagnóstico finalizado.")
+    log("✅ Diagnóstico de selectores finalizado.")
 
 if __name__ == "__main__":
     main()
