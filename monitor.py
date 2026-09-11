@@ -39,35 +39,33 @@ def verificar_citas(page):
     click_por_texto(page, "RUT y orientación TAC")
     time.sleep(4)
 
-    log("🖱️ Calculando coordenadas de 'Trámite' (Búsqueda Exacta)...")
+    log("🖱️ Calculando coordenadas de 'Trámite' (Búsqueda Exacta sin puntuación)...")
     
     coordenadas = page.evaluate("""
         (() => {
             const elementos = Array.from(document.querySelectorAll('*'));
             
-            // Filtro estricto: la palabra debe ser EXACTAMENTE "trámite" (limpiando asteriscos)
+            // Filtro estricto: limpiamos asteriscos y DOS PUNTOS
             const candidatos = elementos.filter(e => {
                 let txt = (e.innerText || '').toLowerCase().trim();
-                txt = txt.replace('*', '').trim(); 
+                // Esta línea ahora borra tanto * como :
+                txt = txt.replace(/[*:]/g, '').trim(); 
                 const r = e.getBoundingClientRect();
                 return r.width > 0 && r.height > 0 && (txt === 'trámite' || txt === 'tramite');
             });
 
             if (candidatos.length > 0) {
-                // Ordenamos para tomar el elemento más anidado/preciso
                 candidatos.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
                 const etiqueta = candidatos[0];
                 const r = etiqueta.getBoundingClientRect();
                 return { 
                     encontrado: true, 
                     x: r.left + (r.width / 2), 
-                    // Ajustamos a 40px hacia abajo para dar justo en el centro de la caja
                     y: r.bottom + 40, 
                     texto: etiqueta.innerText.trim() 
                 };
             }
             
-            // Radar de diagnóstico por si falla
             const todos = Array.from(document.querySelectorAll('label, span, div'))
                             .map(e => (e.innerText || '').trim())
                             .filter(t => t.length > 3 && t.length < 15);
@@ -115,7 +113,7 @@ def verificar_citas(page):
 def main():
     from playwright.sync_api import sync_playwright
     
-    log("🤖 Iniciando prueba con Clic Humano (Búsqueda Exacta)...")
+    log("🤖 Iniciando prueba con Clic Humano (Búsqueda Exacta Corregida)...")
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
