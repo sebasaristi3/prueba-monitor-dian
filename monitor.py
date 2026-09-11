@@ -41,62 +41,60 @@ def verificar_citas(page):
     log("⏳ Esperando 5 segundos a que se cargue la sección...")
     time.sleep(5)
 
-    log("🖱️ Forzando apertura del desplegable de Trámite mediante script...")
+    log("🖱️ Forzando apertura del desplegable con enfoque PrimeNG...")
     
-    # Inyectamos JS para buscar la etiqueta "Trámite:" y disparar eventos de clic sobre su contenedor asociado
+    # Intentamos abrir el componente disparando eventos específicos de Angular/PrimeNG
     page.evaluate("""
         (() => {
+            // Buscamos el contenedor del dropdown de trámite o cualquier contenedor interactivo cercano a la etiqueta
             const labels = Array.from(document.querySelectorAll('*'));
             const lbl = labels.find(e => (e.innerText || '').trim() === 'Trámite:');
             if (lbl) {
-                // Buscamos el elemento contenedor interactivo cercano
-                let target = lbl.nextElementSibling || lbl.parentElement.querySelector('[role="combobox"], .ui-dropdown, div');
-                if (target) {
-                    target.click();
-                    target.dispatchEvent(new MouseEvent('mousedown', {bubbles: true}));
-                    target.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+                const parentBox = lbl.closest('.field, .p-field, div') || lbl.parentElement;
+                const dropdown = parentBox.querySelector('.p-dropdown, [role="combobox"], select, div');
+                if (dropdown) {
+                    dropdown.click();
+                    dropdown.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+                    dropdown.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
                 }
             }
-            // Método alternativo general si el anterior no halla el objeto exacto
-            const dropdowns = document.querySelectorAll('.ui-dropdown, select, [role="combobox"]');
-            dropdowns.forEach(d => {
-                d.click();
-            });
+            // Respaldo global por si acaso
+            document.querySelectorAll('.p-dropdown, [role="combobox"]').forEach(el => el.click());
         })()
     """)
 
-    log("⏳ Esperando 3 segundos a que se renderice el menú...")
+    log("⏳ Esperando 3 segundos a que se renderice el panel flotante...")
     time.sleep(3)
 
-    # Extraemos las opciones visibles de la lista desplegada
+    # Extracción apuntando directamente a contenedores de librerías de componentes (PrimeNG / Angular)
     opciones_visuales = page.evaluate("""
         (() => {
-            const selectores = 'li, [role="option"], .ui-dropdown-item, .dropdown-item, .mat-option, option';
+            // Selectores específicos para paneles desplegables de UI modernas (PrimeNG usa .p-dropdown-item)
+            const selectores = '.p-dropdown-item, .p-dropdown-items li, li, [role="option"], .dropdown-item, .mat-option';
             const items = Array.from(document.querySelectorAll(selectores));
-            let textos = items.map(el => el.innerText.trim()).filter(t => t.length > 2);
             
+            let textos = items
+                .map(el => el.innerText.trim())
+                .filter(t => t.length > 3 && !t.toLowerCase().includes('cali')); // Filtramos el remanente viejo si aparece
+            
+            // Si el panel flotante está en la raíz del body (muy común en PrimeNG)
             if (textos.length === 0) {
-                const todos = Array.from(document.querySelectorAll('div, span, li'));
-                textos = todos
-                    .filter(el => {
-                        const style = window.getComputedStyle(el);
-                        const r = el.getBoundingClientRect();
-                        return style.display !== 'none' && style.visibility !== 'hidden' && r.height > 10 && r.height < 60 && r.width > 100;
-                    })
+                const panelFlotante = document.querySelectorAll('.p-dropdown-panel li, .cdk-overlay-pane li, ul li');
+                textos = Array.from(panelFlotante)
                     .map(el => el.innerText.trim())
-                    .filter(t => t.includes('RUT') || t.includes('Inscripción') || t.includes('Libros') || t.includes('TAC') || t.includes('Orientación') || t.includes('sucesión'));
+                    .filter(t => t.length > 3);
             }
             
             return Array.from(new Set(textos));
         })()
     """)
 
-    log(f"📋 [DIAGNÓSTICO FINAL] Opciones capturadas en pantalla: {opciones_visuales}")
+    log(f"📋 [DIAGNÓSTICO FINAL] Opciones reales de Trámite capturadas: {opciones_visuales}")
 
 def main():
     from playwright.sync_api import sync_playwright
     
-    log("🤖 Iniciando prueba con forzado por JS...")
+    log("🤖 Iniciando prueba con enfoque en paneles PrimeNG...")
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
