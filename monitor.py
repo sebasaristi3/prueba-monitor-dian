@@ -41,41 +41,37 @@ def verificar_citas(page):
     log("⏳ Esperando 5 segundos a que se cargue la sección...")
     time.sleep(5)
 
-    log("🖱️ Desplegando el menú de Trámite...")
+    log("🖱️ Desplegando el menú personalizado de Trámite...")
     
-    # Buscamos el contenedor del dropdown de PrimeNG y hacemos clic en su botón/flecha desplegable
-    try:
-        # En PrimeNG, el componente suele ser un .p-dropdown
-        dropdown = page.locator("p-dropdown, .p-dropdown").last
-        dropdown.wait_for(state="visible", timeout=10000)
-        dropdown.click()
-        log("   ↳ Clic exitoso en el componente p-dropdown.")
-    except Exception as e:
-        log(f"   ⚠️ No se pudo hacer clic mediante selector de Playwright, usando respaldo JS: {e}")
-        page.evaluate("""
-            (() => {
-                const dd = document.querySelector('p-dropdown, .p-dropdown, [role="combobox"]');
-                if (dd) dd.click();
-            })()
-        """)
+    # Interactuamos directamente con los elementos customSelect mediante JavaScript
+    page.evaluate("""
+        (() => {
+            const labels = Array.from(document.querySelectorAll('*'));
+            const lbl = labels.find(e => (e.innerText || '').trim() === 'Trámite:');
+            if (lbl) {
+                // Buscamos el contenedor customSelect más cercano a la etiqueta Trámite:
+                const contenedor = lbl.closest('.field, .form-group, div') || lbl.parentElement;
+                const customSelect = contenedor.querySelector('.customSelect') || document.querySelector('.customSelect');
+                if (customSelect) {
+                    customSelect.click();
+                    customSelect.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+                    customSelect.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+                }
+            }
+        })()
+    """)
 
-    log("⏳ Esperando a que aparezcan los elementos en el panel flotante...")
-    
-    try:
-        # Esperamos explícitamente a que al menos un ítem de la lista desplegable sea visible en el DOM
-        page.wait_for_selector(".p-dropdown-item, li[role='option'], .ui-dropdown-item", timeout=7000)
-        log("✅ ¡Panel flotante detectado!")
-    except Exception as e:
-        log(f"⚠️ El panel flotante tardó en aparecer: {e}")
+    log("⏳ Esperando 3 segundos a que se rendericen las opciones...")
+    time.sleep(3)
 
-    # Extraemos las opciones directamente del panel activo
+    # Extraemos los textos de las opciones desplegadas
     opciones_visuales = page.evaluate("""
         (() => {
-            // Buscamos en las clases estándar de los elementos de lista desplegable de PrimeNG
-            const items = document.querySelectorAll('.p-dropdown-item, .p-dropdown-items li, [role="option"], li');
+            // Buscamos elementos de lista o opciones dentro del contenedor personalizado
+            const items = document.querySelectorAll('li, .dropdown-item, .option, .customSelect option, div');
             const textos = Array.from(items)
                 .map(el => (el.innerText || '').trim())
-                .filter(t => t.length > 2 && !t.toLowerCase().includes('cali'));
+                .filter(t => t.length > 2 && !t.toLowerCase().includes('cali') && !t.includes('Trámite:'));
             
             return Array.from(new Set(textos));
         })()
