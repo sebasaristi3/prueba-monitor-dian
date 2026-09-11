@@ -39,19 +39,17 @@ def verificar_citas(page):
     click_por_texto(page, "RUT y orientación TAC")
     time.sleep(4)
 
-    log("🖱️ Calculando coordenadas de 'Trámite' (Búsqueda Exacta sin puntuación)...")
+    log("🖱️ Calculando coordenadas de 'Trámite' (Búsqueda por inclusión)...")
     
     coordenadas = page.evaluate("""
         (() => {
             const elementos = Array.from(document.querySelectorAll('*'));
             
-            // Filtro estricto: limpiamos asteriscos y DOS PUNTOS
+            // Buscamos elementos cuyo texto incluya trámite o tramite y sean cortos
             const candidatos = elementos.filter(e => {
                 let txt = (e.innerText || '').toLowerCase().trim();
-                // Esta línea ahora borra tanto * como :
-                txt = txt.replace(/[*:]/g, '').trim(); 
                 const r = e.getBoundingClientRect();
-                return r.width > 0 && r.height > 0 && (txt === 'trámite' || txt === 'tramite');
+                return r.width > 0 && r.height > 0 && (txt.includes('trámite') || txt.includes('tramite')) && txt.length < 25;
             });
 
             if (candidatos.length > 0) {
@@ -66,29 +64,25 @@ def verificar_citas(page):
                 };
             }
             
-            const todos = Array.from(document.querySelectorAll('label, span, div'))
-                            .map(e => (e.innerText || '').trim())
-                            .filter(t => t.length > 3 && t.length < 15);
-            return { encontrado: false, textos_visibles: Array.from(new Set(todos)) };
+            return { encontrado: false };
         })()
     """)
 
     if coordenadas.get("encontrado"):
         x = coordenadas["x"]
         y = coordenadas["y"]
-        log(f"   ↳ Etiqueta EXACTA detectada: '{coordenadas['texto']}'. Moviendo ratón a X={x}, Y={y}")
+        log(f"   ↳ Etiqueta detectada: '{coordenadas['texto']}'. Moviendo ratón a X={x}, Y={y}")
         page.mouse.click(x, y)
         log("   ↳ ¡Clic humano ejecutado!")
     else:
-        log("   ⚠️ No se encontró la etiqueta exacta 'Trámite'.")
-        log(f"   👀 Textos cortos en pantalla: {coordenadas.get('textos_visibles', [])[:20]}")
+        log("   ⚠️ No se encontró la etiqueta.")
 
     log("⏳ Esperando 3 segundos a que se dibuje el menú...")
     time.sleep(3)
 
     opciones_visuales = page.evaluate("""
         (() => {
-            const selectores = 'li, [role="option"], .ui-dropdown-item, .dropdown-item, .mat-option';
+            const selectores = 'li, [role="option"], .ui-dropdown-item, .dropdown-item, .mat-option, option';
             const items = Array.from(document.querySelectorAll(selectores));
             let textos = items.map(el => el.innerText.trim()).filter(t => t.length > 2);
             
@@ -101,7 +95,7 @@ def verificar_citas(page):
                         return style.display !== 'none' && style.visibility !== 'hidden' && r.height > 10 && r.height < 60 && r.width > 100;
                     })
                     .map(el => el.innerText.trim())
-                    .filter(t => t.includes('RUT') || t.includes('Inscripción') || t.includes('Libros') || t.includes('TAC'));
+                    .filter(t => t.includes('RUT') || t.includes('Inscripción') || t.includes('Libros') || t.includes('TAC') || t.includes('Orientación'));
             }
             
             return Array.from(new Set(textos));
@@ -113,7 +107,7 @@ def verificar_citas(page):
 def main():
     from playwright.sync_api import sync_playwright
     
-    log("🤖 Iniciando prueba con Clic Humano (Búsqueda Exacta Corregida)...")
+    log("🤖 Iniciando prueba con Clic Humano (Inclusión flexible)...")
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
