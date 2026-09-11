@@ -49,7 +49,6 @@ def verificar_citas(page):
             const labels = Array.from(document.querySelectorAll('*'));
             const lbl = labels.find(e => (e.innerText || '').trim() === 'Trámite:');
             if (lbl) {
-                // Buscamos el contenedor customSelect más cercano a la etiqueta Trámite:
                 const contenedor = lbl.closest('.field, .form-group, div') || lbl.parentElement;
                 const customSelect = contenedor.querySelector('.customSelect') || document.querySelector('.customSelect');
                 if (customSelect) {
@@ -64,14 +63,28 @@ def verificar_citas(page):
     log("⏳ Esperando 3 segundos a que se rendericen las opciones...")
     time.sleep(3)
 
-    # Extraemos los textos de las opciones desplegadas
+    # Extracción ultra-restringida al contenedor del componente customSelect
     opciones_visuales = page.evaluate("""
         (() => {
-            // Buscamos elementos de lista o opciones dentro del contenedor personalizado
-            const items = document.querySelectorAll('li, .dropdown-item, .option, .customSelect option, div');
-            const textos = Array.from(items)
-                .map(el => (el.innerText || '').trim())
-                .filter(t => t.length > 2 && !t.toLowerCase().includes('cali') && !t.includes('Trámite:'));
+            const contenedores = document.querySelectorAll('.customSelect, [role="listbox"], .dropdown-list, ul');
+            let textos = [];
+            
+            contenedores.forEach(cont => {
+                const items = cont.querySelectorAll('li, span, div, a');
+                items.forEach(el => {
+                    const txt = (el.innerText || '').trim();
+                    if (txt.length > 3 && 
+                        !txt.includes('NIT') && 
+                        !txt.includes('Dirección') && 
+                        !txt.includes('Horario') && 
+                        !txt.includes('Contacto') && 
+                        !txt.includes('Política') && 
+                        !txt.includes('Gestión de citas') &&
+                        !txt.includes('Trámite:')) {
+                        textos.push(txt);
+                    }
+                });
+            });
             
             return Array.from(new Set(textos));
         })()
@@ -82,7 +95,7 @@ def verificar_citas(page):
 def main():
     from playwright.sync_api import sync_playwright
     
-    log("🤖 Iniciando prueba con espera inteligente para PrimeNG...")
+    log("🤖 Iniciando prueba con filtrado estricto para Trámite...")
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
