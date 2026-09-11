@@ -9,10 +9,10 @@ def log(msg):
 def click_por_texto(page, texto):
     page.evaluate(f"""
         (() => {{
-            const all = Array.from(document.querySelectorAll('*')).reverse();
+            const all = Array.from(document.querySelectorAll('*'));
             const el = all.find(e => {{
                 const r = e.getBoundingClientRect();
-                return r.width > 0 && r.height > 0 && (e.innerText||'').trim().includes('{texto}') && (e.innerText||'').length < 50;
+                return r.width > 0 && r.height > 0 && (e.innerText||'').trim().includes('{texto}');
             }});
             if (el) el.dispatchEvent(new MouseEvent('click', {{bubbles:true, cancelable:true}}));
         }})()
@@ -39,37 +39,51 @@ def verificar_citas(page):
     click_por_texto(page, "RUT y orientación TAC")
     time.sleep(4)
 
-    log("🖱️ Calculando coordenadas de 'Trámite'...")
+    log("🖱️ Calculando coordenadas de 'Trámite' (Búsqueda flexible)...")
     
-    # ESTRATEGIA DE COORDENADAS CON JAVASCRIPT ROBUSTO
+    # ESTRATEGIA DE COORDENADAS MEJORADA + RADAR DE DIAGNÓSTICO
     coordenadas = page.evaluate("""
         (() => {
-            // .reverse() asegura que encontremos el elemento más pequeño (la palabra exacta), no el contenedor grande
-            const elementos = Array.from(document.querySelectorAll('*')).reverse();
-            const etiqueta = elementos.find(e => {
-                const txt = (e.innerText || '').trim().toLowerCase();
+            const elementos = Array.from(document.querySelectorAll('*'));
+            
+            // Buscamos cualquier elemento visible que contenga tramite (con o sin tilde, mayúscula o minúscula)
+            const candidatos = elementos.filter(e => {
+                const txt = (e.innerText || '').toLowerCase();
                 const r = e.getBoundingClientRect();
-                // Verificamos que sea visible y que su texto sea cortito (solo la etiqueta)
-                return r.width > 0 && r.height > 0 && txt.includes('trámite') && txt.length < 15;
+                return r.width > 0 && r.height > 0 && (txt.includes('trámite') || txt.includes('tramite'));
             });
 
-            if (etiqueta) {
+            if (candidatos.length > 0) {
+                // Nos quedamos con el que tenga el texto más corto (para asegurar que es la etiqueta y no todo el contenedor de la página)
+                candidatos.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
+                const etiqueta = candidatos[0];
                 const r = etiqueta.getBoundingClientRect();
-                return { encontrado: true, x: r.left + (r.width / 2), y: r.bottom + 35, texto: etiqueta.innerText };
+                return { 
+                    encontrado: true, 
+                    x: r.left + (r.width / 2), 
+                    y: r.bottom + 35, 
+                    texto: etiqueta.innerText.trim() 
+                };
             }
-            return { encontrado: false };
+            
+            // PLAN DE RESPALDO (RADAR): Si no lo encuentra, recopilamos qué textos cortos SÍ hay en pantalla
+            const todos = Array.from(document.querySelectorAll('label, span, h1, h2, h3, div'))
+                            .map(e => (e.innerText || '').trim())
+                            .filter(t => t.length > 3 && t.length < 30);
+            return { encontrado: false, textos_visibles: Array.from(new Set(todos)) };
         })()
     """)
 
     if coordenadas.get("encontrado"):
         x = coordenadas["x"]
         y = coordenadas["y"]
-        log(f"   ↳ Etiqueta detectada ('{coordenadas['texto']}'). Moviendo ratón a X={x}, Y={y}")
+        log(f"   ↳ Etiqueta detectada: '{coordenadas['texto']}'. Moviendo ratón a X={x}, Y={y}")
         # Clic a nivel de hardware
         page.mouse.click(x, y)
         log("   ↳ ¡Clic humano ejecutado!")
     else:
-        log("   ⚠️ No se encontró la palabra 'Trámite' en la pantalla.")
+        log("   ⚠️ No se encontró la palabra 'Trámite'.")
+        log(f"   👀 Textos cortos detectados en pantalla por el radar: {coordenadas.get('textos_visibles', [])[:20]}")
 
     log("⏳ Esperando 3 segundos a que se dibuje el menú tras el clic...")
     time.sleep(3)
@@ -102,7 +116,7 @@ def verificar_citas(page):
 def main():
     from playwright.sync_api import sync_playwright
     
-    log("🤖 Iniciando prueba con Clic Humano...")
+    log("🤖 Iniciando prueba con Clic Humano (Versión Flexible)...")
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
