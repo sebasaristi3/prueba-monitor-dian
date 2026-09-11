@@ -38,41 +38,37 @@ def verificar_citas(page):
     log("Click RUT y orientación TAC...")
     click_por_texto(page, "RUT y orientación TAC")
     
-    # Damos un respiro prudente para que Angular pinte el último bloque del formulario
-    log("⏳ Esperando 5 segundos a que aparezca el campo de Trámite...")
+    log("⏳ Esperando 5 segundos a que se cargue la sección...")
     time.sleep(5)
 
-    log("🖱️ Intentando abrir el desplegable de Trámite...")
-    try:
-        # Buscamos el texto "Trámite:" y hacemos clic en el elemento interactivo más cercano (la caja de selección)
-        caja_tramite = page.locator("text=Trámite:").locator("xpath=following::*").first
-        caja_tramite.click(force=True, timeout=5000)
-        log("   ↳ ¡Clic ejecutado en el campo de Trámite!")
-    except Exception as e:
-        log(f"   ⚠️ Falló el clic directo, intentando por coordenadas de respaldo: {e}")
-        # Respaldo por coordenadas exactas buscando la palabra Trámite
-        page.evaluate("""
-            (() => {
-                const els = Array.from(document.querySelectorAll('*'));
-                const el = els.find(e => (e.innerText || '').trim() === 'Trámite:');
-                if (el) {
-                    const r = el.getBoundingClientRect();
-                    // Simulamos clic justo debajo de la etiqueta
-                    const clickEvent = new MouseEvent('click', {
-                        view: window,
-                        bubbles: true,
-                        cancelable: true,
-                        clientX: r.left + 50,
-                        clientY: r.bottom + 20
-                    });
-                    el.dispatchEvent(clickEvent);
+    log("🖱️ Forzando apertura del desplegable de Trámite mediante script...")
+    
+    # Inyectamos JS para buscar la etiqueta "Trámite:" y disparar eventos de clic sobre su contenedor asociado
+    page.evaluate("""
+        (() => {
+            const labels = Array.from(document.querySelectorAll('*'));
+            const lbl = labels.find(e => (e.innerText || '').trim() === 'Trámite:');
+            if (lbl) {
+                // Buscamos el elemento contenedor interactivo cercano
+                let target = lbl.nextElementSibling || lbl.parentElement.querySelector('[role="combobox"], .ui-dropdown, div');
+                if (target) {
+                    target.click();
+                    target.dispatchEvent(new MouseEvent('mousedown', {bubbles: true}));
+                    target.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
                 }
-            })()
-        """)
+            }
+            // Método alternativo general si el anterior no halla el objeto exacto
+            const dropdowns = document.querySelectorAll('.ui-dropdown, select, [role="combobox"]');
+            dropdowns.forEach(d => {
+                d.click();
+            });
+        })()
+    """)
 
-    log("⏳ Esperando 3 segundos a que se despliegue la lista...")
+    log("⏳ Esperando 3 segundos a que se renderice el menú...")
     time.sleep(3)
 
+    # Extraemos las opciones visibles de la lista desplegada
     opciones_visuales = page.evaluate("""
         (() => {
             const selectores = 'li, [role="option"], .ui-dropdown-item, .dropdown-item, .mat-option, option';
@@ -80,7 +76,7 @@ def verificar_citas(page):
             let textos = items.map(el => el.innerText.trim()).filter(t => t.length > 2);
             
             if (textos.length === 0) {
-                const todos = Array.from(document.querySelectorAll('div, span'));
+                const todos = Array.from(document.querySelectorAll('div, span, li'));
                 textos = todos
                     .filter(el => {
                         const style = window.getComputedStyle(el);
@@ -88,7 +84,7 @@ def verificar_citas(page):
                         return style.display !== 'none' && style.visibility !== 'hidden' && r.height > 10 && r.height < 60 && r.width > 100;
                     })
                     .map(el => el.innerText.trim())
-                    .filter(t => t.includes('RUT') || t.includes('Inscripción') || t.includes('Libros') || t.includes('TAC') || t.includes('Orientación'));
+                    .filter(t => t.includes('RUT') || t.includes('Inscripción') || t.includes('Libros') || t.includes('TAC') || t.includes('Orientación') || t.includes('sucesión'));
             }
             
             return Array.from(new Set(textos));
@@ -100,7 +96,7 @@ def verificar_citas(page):
 def main():
     from playwright.sync_api import sync_playwright
     
-    log("🤖 Iniciando prueba con selector directo 'Trámite:'...")
+    log("🤖 Iniciando prueba con forzado por JS...")
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
