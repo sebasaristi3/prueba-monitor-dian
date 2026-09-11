@@ -37,47 +37,40 @@ def verificar_citas(page):
 
     log("Click RUT y orientación TAC...")
     click_por_texto(page, "RUT y orientación TAC")
-    time.sleep(4)
-
-    log("🖱️ Calculando coordenadas de 'Trámite' (Búsqueda por inclusión)...")
     
-    coordenadas = page.evaluate("""
-        (() => {
-            const elementos = Array.from(document.querySelectorAll('*'));
-            
-            // Buscamos elementos cuyo texto incluya trámite o tramite y sean cortos
-            const candidatos = elementos.filter(e => {
-                let txt = (e.innerText || '').toLowerCase().trim();
-                const r = e.getBoundingClientRect();
-                return r.width > 0 && r.height > 0 && (txt.includes('trámite') || txt.includes('tramite')) && txt.length < 25;
-            });
+    # Damos un respiro prudente para que Angular pinte el último bloque del formulario
+    log("⏳ Esperando 5 segundos a que aparezca el campo de Trámite...")
+    time.sleep(5)
 
-            if (candidatos.length > 0) {
-                candidatos.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
-                const etiqueta = candidatos[0];
-                const r = etiqueta.getBoundingClientRect();
-                return { 
-                    encontrado: true, 
-                    x: r.left + (r.width / 2), 
-                    y: r.bottom + 40, 
-                    texto: etiqueta.innerText.trim() 
-                };
-            }
-            
-            return { encontrado: false };
-        })()
-    """)
+    log("🖱️ Intentando abrir el desplegable de Trámite...")
+    try:
+        # Buscamos el texto "Trámite:" y hacemos clic en el elemento interactivo más cercano (la caja de selección)
+        caja_tramite = page.locator("text=Trámite:").locator("xpath=following::*").first
+        caja_tramite.click(force=True, timeout=5000)
+        log("   ↳ ¡Clic ejecutado en el campo de Trámite!")
+    except Exception as e:
+        log(f"   ⚠️ Falló el clic directo, intentando por coordenadas de respaldo: {e}")
+        # Respaldo por coordenadas exactas buscando la palabra Trámite
+        page.evaluate("""
+            (() => {
+                const els = Array.from(document.querySelectorAll('*'));
+                const el = els.find(e => (e.innerText || '').trim() === 'Trámite:');
+                if (el) {
+                    const r = el.getBoundingClientRect();
+                    // Simulamos clic justo debajo de la etiqueta
+                    const clickEvent = new MouseEvent('click', {
+                        view: window,
+                        bubbles: true,
+                        cancelable: true,
+                        clientX: r.left + 50,
+                        clientY: r.bottom + 20
+                    });
+                    el.dispatchEvent(clickEvent);
+                }
+            })()
+        """)
 
-    if coordenadas.get("encontrado"):
-        x = coordenadas["x"]
-        y = coordenadas["y"]
-        log(f"   ↳ Etiqueta detectada: '{coordenadas['texto']}'. Moviendo ratón a X={x}, Y={y}")
-        page.mouse.click(x, y)
-        log("   ↳ ¡Clic humano ejecutado!")
-    else:
-        log("   ⚠️ No se encontró la etiqueta.")
-
-    log("⏳ Esperando 3 segundos a que se dibuje el menú...")
+    log("⏳ Esperando 3 segundos a que se despliegue la lista...")
     time.sleep(3)
 
     opciones_visuales = page.evaluate("""
@@ -107,7 +100,7 @@ def verificar_citas(page):
 def main():
     from playwright.sync_api import sync_playwright
     
-    log("🤖 Iniciando prueba con Clic Humano (Inclusión flexible)...")
+    log("🤖 Iniciando prueba con selector directo 'Trámite:'...")
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
