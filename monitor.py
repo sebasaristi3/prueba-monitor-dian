@@ -41,49 +41,41 @@ def verificar_citas(page):
     log("⏳ Esperando 5 segundos a que se cargue la sección...")
     time.sleep(5)
 
-    log("🖱️ Forzando apertura del desplegable con enfoque PrimeNG...")
+    log("🖱️ Desplegando el menú de Trámite...")
     
-    # Intentamos abrir el componente disparando eventos específicos de Angular/PrimeNG
-    page.evaluate("""
-        (() => {
-            // Buscamos el contenedor del dropdown de trámite o cualquier contenedor interactivo cercano a la etiqueta
-            const labels = Array.from(document.querySelectorAll('*'));
-            const lbl = labels.find(e => (e.innerText || '').trim() === 'Trámite:');
-            if (lbl) {
-                const parentBox = lbl.closest('.field, .p-field, div') || lbl.parentElement;
-                const dropdown = parentBox.querySelector('.p-dropdown, [role="combobox"], select, div');
-                if (dropdown) {
-                    dropdown.click();
-                    dropdown.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-                    dropdown.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-                }
-            }
-            // Respaldo global por si acaso
-            document.querySelectorAll('.p-dropdown, [role="combobox"]').forEach(el => el.click());
-        })()
-    """)
+    # Buscamos el contenedor del dropdown de PrimeNG y hacemos clic en su botón/flecha desplegable
+    try:
+        # En PrimeNG, el componente suele ser un .p-dropdown
+        dropdown = page.locator("p-dropdown, .p-dropdown").last
+        dropdown.wait_for(state="visible", timeout=10000)
+        dropdown.click()
+        log("   ↳ Clic exitoso en el componente p-dropdown.")
+    except Exception as e:
+        log(f"   ⚠️ No se pudo hacer clic mediante selector de Playwright, usando respaldo JS: {e}")
+        page.evaluate("""
+            (() => {
+                const dd = document.querySelector('p-dropdown, .p-dropdown, [role="combobox"]');
+                if (dd) dd.click();
+            })()
+        """)
 
-    log("⏳ Esperando 3 segundos a que se renderice el panel flotante...")
-    time.sleep(3)
+    log("⏳ Esperando a que aparezcan los elementos en el panel flotante...")
+    
+    try:
+        # Esperamos explícitamente a que al menos un ítem de la lista desplegable sea visible en el DOM
+        page.wait_for_selector(".p-dropdown-item, li[role='option'], .ui-dropdown-item", timeout=7000)
+        log("✅ ¡Panel flotante detectado!")
+    except Exception as e:
+        log(f"⚠️ El panel flotante tardó en aparecer: {e}")
 
-    # Extracción apuntando directamente a contenedores de librerías de componentes (PrimeNG / Angular)
+    # Extraemos las opciones directamente del panel activo
     opciones_visuales = page.evaluate("""
         (() => {
-            // Selectores específicos para paneles desplegables de UI modernas (PrimeNG usa .p-dropdown-item)
-            const selectores = '.p-dropdown-item, .p-dropdown-items li, li, [role="option"], .dropdown-item, .mat-option';
-            const items = Array.from(document.querySelectorAll(selectores));
-            
-            let textos = items
-                .map(el => el.innerText.trim())
-                .filter(t => t.length > 3 && !t.toLowerCase().includes('cali')); // Filtramos el remanente viejo si aparece
-            
-            // Si el panel flotante está en la raíz del body (muy común en PrimeNG)
-            if (textos.length === 0) {
-                const panelFlotante = document.querySelectorAll('.p-dropdown-panel li, .cdk-overlay-pane li, ul li');
-                textos = Array.from(panelFlotante)
-                    .map(el => el.innerText.trim())
-                    .filter(t => t.length > 3);
-            }
+            // Buscamos en las clases estándar de los elementos de lista desplegable de PrimeNG
+            const items = document.querySelectorAll('.p-dropdown-item, .p-dropdown-items li, [role="option"], li');
+            const textos = Array.from(items)
+                .map(el => (el.innerText || '').trim())
+                .filter(t => t.length > 2 && !t.toLowerCase().includes('cali'));
             
             return Array.from(new Set(textos));
         })()
@@ -94,7 +86,7 @@ def verificar_citas(page):
 def main():
     from playwright.sync_api import sync_playwright
     
-    log("🤖 Iniciando prueba con enfoque en paneles PrimeNG...")
+    log("🤖 Iniciando prueba con espera inteligente para PrimeNG...")
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
