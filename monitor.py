@@ -39,37 +39,38 @@ def verificar_citas(page):
     click_por_texto(page, "RUT y orientación TAC")
     time.sleep(4)
 
-    log("🖱️ Calculando coordenadas de 'Trámite' (Búsqueda flexible)...")
+    log("🖱️ Calculando coordenadas de 'Trámite' (Búsqueda Exacta)...")
     
-    # ESTRATEGIA DE COORDENADAS MEJORADA + RADAR DE DIAGNÓSTICO
     coordenadas = page.evaluate("""
         (() => {
             const elementos = Array.from(document.querySelectorAll('*'));
             
-            // Buscamos cualquier elemento visible que contenga tramite (con o sin tilde, mayúscula o minúscula)
+            // Filtro estricto: la palabra debe ser EXACTAMENTE "trámite" (limpiando asteriscos)
             const candidatos = elementos.filter(e => {
-                const txt = (e.innerText || '').toLowerCase();
+                let txt = (e.innerText || '').toLowerCase().trim();
+                txt = txt.replace('*', '').trim(); 
                 const r = e.getBoundingClientRect();
-                return r.width > 0 && r.height > 0 && (txt.includes('trámite') || txt.includes('tramite'));
+                return r.width > 0 && r.height > 0 && (txt === 'trámite' || txt === 'tramite');
             });
 
             if (candidatos.length > 0) {
-                // Nos quedamos con el que tenga el texto más corto (para asegurar que es la etiqueta y no todo el contenedor de la página)
+                // Ordenamos para tomar el elemento más anidado/preciso
                 candidatos.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
                 const etiqueta = candidatos[0];
                 const r = etiqueta.getBoundingClientRect();
                 return { 
                     encontrado: true, 
                     x: r.left + (r.width / 2), 
-                    y: r.bottom + 35, 
+                    // Ajustamos a 40px hacia abajo para dar justo en el centro de la caja
+                    y: r.bottom + 40, 
                     texto: etiqueta.innerText.trim() 
                 };
             }
             
-            // PLAN DE RESPALDO (RADAR): Si no lo encuentra, recopilamos qué textos cortos SÍ hay en pantalla
-            const todos = Array.from(document.querySelectorAll('label, span, h1, h2, h3, div'))
+            // Radar de diagnóstico por si falla
+            const todos = Array.from(document.querySelectorAll('label, span, div'))
                             .map(e => (e.innerText || '').trim())
-                            .filter(t => t.length > 3 && t.length < 30);
+                            .filter(t => t.length > 3 && t.length < 15);
             return { encontrado: false, textos_visibles: Array.from(new Set(todos)) };
         })()
     """)
@@ -77,18 +78,16 @@ def verificar_citas(page):
     if coordenadas.get("encontrado"):
         x = coordenadas["x"]
         y = coordenadas["y"]
-        log(f"   ↳ Etiqueta detectada: '{coordenadas['texto']}'. Moviendo ratón a X={x}, Y={y}")
-        # Clic a nivel de hardware
+        log(f"   ↳ Etiqueta EXACTA detectada: '{coordenadas['texto']}'. Moviendo ratón a X={x}, Y={y}")
         page.mouse.click(x, y)
         log("   ↳ ¡Clic humano ejecutado!")
     else:
-        log("   ⚠️ No se encontró la palabra 'Trámite'.")
-        log(f"   👀 Textos cortos detectados en pantalla por el radar: {coordenadas.get('textos_visibles', [])[:20]}")
+        log("   ⚠️ No se encontró la etiqueta exacta 'Trámite'.")
+        log(f"   👀 Textos cortos en pantalla: {coordenadas.get('textos_visibles', [])[:20]}")
 
-    log("⏳ Esperando 3 segundos a que se dibuje el menú tras el clic...")
+    log("⏳ Esperando 3 segundos a que se dibuje el menú...")
     time.sleep(3)
 
-    # Extraemos TODO el texto de las listas visuales
     opciones_visuales = page.evaluate("""
         (() => {
             const selectores = 'li, [role="option"], .ui-dropdown-item, .dropdown-item, .mat-option';
@@ -116,7 +115,7 @@ def verificar_citas(page):
 def main():
     from playwright.sync_api import sync_playwright
     
-    log("🤖 Iniciando prueba con Clic Humano (Versión Flexible)...")
+    log("🤖 Iniciando prueba con Clic Humano (Búsqueda Exacta)...")
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
