@@ -1,23 +1,35 @@
-import os, time, json, urllib.request, urllib.error
-from datetime import datetime
+import os, time, json, unicodedata, urllib.request, urllib.error
+from datetime import datetime, timedelta
 
 URL_DIAN = "https://agendamiento.dian.gov.co/"
 
 HEADLESS = os.environ.get("HEADLESS", "false").lower() != "false"
 SLOW_MO  = int(os.environ.get("SLOW_MO", "300"))
 
-TELEGRAM_TOKEN_MEDELLIN   = "8706628086:AAEDKzI8VPfl_mFMU7NExLjhe3LMqwMp2qM"
-TELEGRAM_CHANNEL_MEDELLIN = "-1003741290355"
-TELEGRAM_TOKEN_BOGOTA     = "8886396908:AAFuogLKHdkD15pxQHB72sCZWtg0b936Vc0"
-TELEGRAM_CHANNEL_BOGOTA   = "-1004399607873"
+TELEGRAM_TOKEN_MEDELLIN     = os.environ["TELEGRAM_TOKEN_MEDELLIN"]
+TELEGRAM_CHANNEL_MEDELLIN   = os.environ["TELEGRAM_CHANNEL_MEDELLIN"]
+TELEGRAM_TOKEN_BOGOTA       = os.environ["TELEGRAM_TOKEN_BOGOTA"]
+TELEGRAM_CHANNEL_BOGOTA     = os.environ["TELEGRAM_CHANNEL_BOGOTA"]
+TELEGRAM_TOKEN_CALI         = os.environ["TELEGRAM_TOKEN_CALI"]
+TELEGRAM_CHANNEL_CALI       = os.environ["TELEGRAM_CHANNEL_CALI"]
+TELEGRAM_TOKEN_BUCARAMANGA  = os.environ["TELEGRAM_TOKEN_BUCARAMANGA"]
+TELEGRAM_CHANNEL_BUCARAMANGA = os.environ["TELEGRAM_CHANNEL_BUCARAMANGA"]
 
-# Reglas: (frase a buscar dentro de cada opción, token del bot, canal al que avisar)
-# Cada ciudad tiene su propio bot de Telegram, así que cada regla lleva su
-# propio token. Agregar más reglas es solo sumar otra tupla a esta lista.
+# Reglas: (ciudad a buscar -- SIN tildes, ver quitar_tildes() -- token del bot,
+# canal al que avisar). Cada ciudad tiene su propio bot de Telegram. Agregar
+# una ciudad nueva es solo sumar otra tupla a esta lista + sus 2 env vars.
 REGLAS_NOTIFICACION = [
-    ("medellín - politécnico grancolombiano", TELEGRAM_TOKEN_MEDELLIN, TELEGRAM_CHANNEL_MEDELLIN),
-    ("bogotá - universidad de", TELEGRAM_TOKEN_BOGOTA, TELEGRAM_CHANNEL_BOGOTA),
+    ("medellin",    TELEGRAM_TOKEN_MEDELLIN,    TELEGRAM_CHANNEL_MEDELLIN),
+    ("bogota",      TELEGRAM_TOKEN_BOGOTA,      TELEGRAM_CHANNEL_BOGOTA),
+    ("cali",        TELEGRAM_TOKEN_CALI,        TELEGRAM_CHANNEL_CALI),
+    ("bucaramanga", TELEGRAM_TOKEN_BUCARAMANGA, TELEGRAM_CHANNEL_BUCARAMANGA),
 ]
+
+
+def quitar_tildes(s):
+    """Convierte 'Medellín'/'Bogotá' a 'medellin'/'bogota' para poder
+    comparar sin importar si el sitio trae o no la tilde."""
+    return ''.join(c for c in unicodedata.normalize('NFD', s) if unicodedata.category(c) != 'Mn')
 
 
 def log(msg):
@@ -190,7 +202,7 @@ def main():
                 click_por_texto(page, "Agendar cita")
                 click_por_texto(page, "PERSONA NATURAL")
                 click_por_texto(page, "VIDEO")
-                click_por_texto(page, "Autogestión")
+                click_por_texto(page, "DEVOLUCIONES")
 
                 log("Leyendo opciones del campo Trámite...")
                 opciones = obtener_opciones_tramite(page)
@@ -198,19 +210,28 @@ def main():
                 for op in opciones:
                     log(f"   - {op}")
 
+                ahora = (datetime.utcnow() - timedelta(hours=5)).strftime('%d/%m/%Y %H:%M:%S')
+
                 log("Buscando coincidencias para notificar...")
-                for frase, token, canal in REGLAS_NOTIFICACION:
-                    coincidencias = [op for op in opciones if frase in op.lower()]
+                for ciudad, token, canal in REGLAS_NOTIFICACION:
+                    coincidencias = [op for op in opciones if ciudad in quitar_tildes(op.lower())]
                     if coincidencias:
-                        log(f"✅ Coincidencia para '{frase}': {coincidencias}")
+                        log(f"✅ Coincidencia para '{ciudad}': {coincidencias}")
                         mensaje = (
-                            f"🚨 *¡Cita disponible!*\n\n"
-                            + "\n".join(coincidencias)
-                            + f"\n\nEntra ya: {URL_DIAN}"
+                            f"🚨 *¡HAY CITAS EN LA DIAN!*\n\n"
+                            f"Entra YA:\n{URL_DIAN}\n\n"
+                            f"📌 *Paso a paso:*\n"
+                            f"Agendar Cita -> Persona Natural -> Video Atención -> Devoluciones -> "
+                            f"Seleccionar ciudad en lista desplegable del campo Trámite -> Siguiente -> "
+                            f"Seleccionar fecha y hora -> Resolver Captcha + agregar cedula + aceptar "
+                            f"condiciones -> Siguiente.\n\n"
+                            f"🏙️ *Opción(es) encontrada(s):*\n" + "\n".join(coincidencias) + "\n\n"
+                            f"⚠️ *¡Diligenciar información de forma RÁPIDA!*\n\n"
+                            f"_Detectado: {ahora}_"
                         )
                         enviar_telegram(token, canal, mensaje)
                     else:
-                        log(f"❌ Sin coincidencia para '{frase}'")
+                        log(f"❌ Sin coincidencia para '{ciudad}'")
 
                 # input() se salta en Railway: ahí no hay teclado/terminal esperando,
                 # y dejar un input() bloqueado significaría que el proceso nunca
