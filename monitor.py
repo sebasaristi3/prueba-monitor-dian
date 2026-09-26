@@ -1,120 +1,236 @@
-import os, time
+import os, time, json, urllib.request, urllib.error
 from datetime import datetime
 
 URL_DIAN = "https://agendamiento.dian.gov.co/"
 
+HEADLESS = os.environ.get("HEADLESS", "false").lower() != "false"
+SLOW_MO  = int(os.environ.get("SLOW_MO", "300"))
+
+TELEGRAM_TOKEN_MEDELLIN   = "8706628086:AAEDKzI8VPfl_mFMU7NExLjhe3LMqwMp2qM"
+TELEGRAM_CHANNEL_MEDELLIN = "-1003741290355"
+TELEGRAM_TOKEN_BOGOTA     = "8886396908:AAFuogLKHdkD15pxQHB72sCZWtg0b936Vc0"
+TELEGRAM_CHANNEL_BOGOTA   = "-1004399607873"
+
+# Reglas: (frase a buscar dentro de cada opción, token del bot, canal al que avisar)
+# Cada ciudad tiene su propio bot de Telegram, así que cada regla lleva su
+# propio token. Agregar más reglas es solo sumar otra tupla a esta lista.
+REGLAS_NOTIFICACION = [
+    ("medellín - politécnico grancolombiano", TELEGRAM_TOKEN_MEDELLIN, TELEGRAM_CHANNEL_MEDELLIN),
+    ("bogotá - universidad de", TELEGRAM_TOKEN_BOGOTA, TELEGRAM_CHANNEL_BOGOTA),
+]
+
+
 def log(msg):
-    print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {msg}", flush=True)
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}", flush=True)
 
-def click_por_texto(page, texto):
-    page.evaluate(f"""
-        (() => {{
-            const all = Array.from(document.querySelectorAll('*'));
-            const el = all.find(e => {{
-                const r = e.getBoundingClientRect();
-                return r.width > 0 && r.height > 0 && (e.innerText||'').trim().includes('{texto}');
-            }});
-            if (el) el.dispatchEvent(new MouseEvent('click', {{bubbles:true, cancelable:true}}));
-        }})()
-    """)
 
-def verificar_citas(page):
-    log("Cargando página...")
-    page.goto(URL_DIAN, wait_until="domcontentloaded", timeout=60000)
-    time.sleep(4)
+def enviar_telegram(token, chat_id, texto):
+    payload = json.dumps({
+        "chat_id": chat_id,
+        "text": texto,
+        "parse_mode": "Markdown"
+    }).encode()
+    req = urllib.request.Request(
+        f"https://api.telegram.org/bot{token}/sendMessage",
+        data=payload,
+        headers={"Content-Type": "application/json"}
+    )
+    try:
+        urllib.request.urlopen(req, timeout=10)
+        log(f"   📨 Enviado a canal {chat_id}")
+    except urllib.error.HTTPError as e:
+        # El cuerpo de la respuesta trae el motivo REAL que da Telegram
+        # (p. ej. "chat not found", "bot was blocked", falta de permisos...).
+        # str(e) por sí solo no lo incluye, por eso lo leemos aparte.
+        cuerpo = e.read().decode(errors="replace")
+        log(f"   ⚠️ Error enviando a {chat_id}: HTTP {e.code} -> {cuerpo}")
+    except Exception as e:
+        log(f"   ⚠️ Error enviando a {chat_id}: {e}")
 
-    log("Click Agendar cita...")
-    click_por_texto(page, "Agendar cita")
-    time.sleep(3)
 
-    log("Click PERSONA NATURAL...")
-    click_por_texto(page, "PERSONA NATURAL")
-    time.sleep(3)
+def click_por_texto(page, texto, timeout=20000):
+    """
+    Busca, entre TODOS los elementos que contienen el texto, el que esté
+    REALMENTE visible (tamaño > 0, sin display:none/visibility:hidden, con
+    offsetParent), y le hace clic. Reintenta en un bucle cada 300ms hasta
+    encontrar uno visible o agotar el tiempo.
 
-    log("Click PRESENCIAL...")
-    click_por_texto(page, "Presencial")
-    time.sleep(3)
+    Por qué la versión anterior (get_by_text().first) no servía en este
+    sitio en particular: existe un <span>Agendar cita</span> OCULTO (texto
+    solo para accesibilidad/lectores de pantalla) que aparece en el DOM
+    antes que la tarjeta visible con el mismo texto. Playwright siempre
+    agarraba ese span oculto como "el primero" y se quedaba esperando a que
+    se volviera visible -- cosa que nunca iba a pasar, porque está oculto a
+    propósito, no por lentitud de carga. Por eso el error salía justo a los
+    20000ms con "37 x locator resolved to hidden <span>".
+    """
+    log(f"Buscando '{texto}' (visible)...")
+    inicio = time.time()
+    elemento = None
 
-    log("Click RUT y orientación TAC...")
-    click_por_texto(page, "RUT y orientación TAC")
-    
-    log("⏳ Esperando 5 segundos a que se cargue la sección...")
-    time.sleep(5)
-
-    log("🖱️ Desplegando el menú personalizado de Trámite...")
-    
-    # Interactuamos directamente con los elementos customSelect mediante JavaScript
-    page.evaluate("""
-        (() => {
-            const labels = Array.from(document.querySelectorAll('*'));
-            const lbl = labels.find(e => (e.innerText || '').trim() === 'Trámite:');
-            if (lbl) {
-                const contenedor = lbl.closest('.field, .form-group, div') || lbl.parentElement;
-                const customSelect = contenedor.querySelector('.customSelect') || document.querySelector('.customSelect');
-                if (customSelect) {
-                    customSelect.click();
-                    customSelect.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-                    customSelect.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-                }
-            }
-        })()
-    """)
-
-    log("⏳ Esperando 3 segundos a que se rendericen las opciones...")
-    time.sleep(3)
-
-    # Extracción ultra-restringida al contenedor del componente customSelect
-    opciones_visuales = page.evaluate("""
-        (() => {
-            const contenedores = document.querySelectorAll('.customSelect, [role="listbox"], .dropdown-list, ul');
-            let textos = [];
-            
-            contenedores.forEach(cont => {
-                const items = cont.querySelectorAll('li, span, div, a');
-                items.forEach(el => {
-                    const txt = (el.innerText || '').trim();
-                    if (txt.length > 3 && 
-                        !txt.includes('NIT') && 
-                        !txt.includes('Dirección') && 
-                        !txt.includes('Horario') && 
-                        !txt.includes('Contacto') && 
-                        !txt.includes('Política') && 
-                        !txt.includes('Gestión de citas') &&
-                        !txt.includes('Trámite:')) {
-                        textos.push(txt);
-                    }
+    while (time.time() - inicio) * 1000 < timeout:
+        handle = page.evaluate_handle(
+            """(texto) => {
+                const normalizar = s => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                const buscado = normalizar(texto);
+                const candidatos = Array.from(document.querySelectorAll('*')).filter(e => {
+                    // innerText inserta saltos de línea entre elementos de bloque
+                    // (p. ej. "Persona" y "Natural" en líneas separadas se leen
+                    // como "Persona\\nNatural"). Normalizamos todo a espacios
+                    // simples antes de comparar, y sin distinguir mayúsculas.
+                    const t = normalizar(e.innerText || e.textContent);
+                    if (!t.includes(buscado)) return false;
+                    const r = e.getBoundingClientRect();
+                    const style = window.getComputedStyle(e);
+                    return r.width > 0 && r.height > 0
+                        && style.visibility !== 'hidden'
+                        && style.display !== 'none'
+                        && e.offsetParent !== null;
                 });
-            });
-            
-            return Array.from(new Set(textos));
-        })()
-    """)
+                // Preferimos el más pequeño de los visibles (el más específico),
+                // para no terminar haciendo click en un contenedor gigante que
+                // también matchea por tener el texto en su interior.
+                candidatos.sort((a, b) => {
+                    const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+                    return (ra.width * ra.height) - (rb.width * rb.height);
+                });
+                return candidatos[0] || null;
+            }""",
+            texto,
+        )
+        elemento = handle.as_element()
+        if elemento is not None:
+            break
+        page.wait_for_timeout(300)
 
-    log(f"📋 [DIAGNÓSTICO FINAL] Opciones reales de Trámite capturadas: {opciones_visuales}")
+    if elemento is None:
+        raise TimeoutError(f"No se encontró ningún elemento VISIBLE con el texto '{texto}' en {timeout}ms")
+
+    elemento.scroll_into_view_if_needed()
+    try:
+        elemento.click(timeout=5000)
+    except Exception as e:
+        log(f"   ⚠️ Click normal falló en '{texto}' ({e}); reintentando con force=True")
+        elemento.click(timeout=5000, force=True)
+    log(f"   ✅ click en '{texto}' confirmado")
+
+
+def obtener_opciones_tramite(page, timeout=15000):
+    """
+    Busca el <select> del campo "Trámite" (identificándolo por el texto
+    "trámite" en su contenedor, para no depender de IDs que puedan cambiar)
+    y devuelve la lista de textos de sus <option>.
+    """
+    try:
+        page.wait_for_selector("select", state="attached", timeout=timeout)
+    except Exception:
+        log("⚠️ Ningún <select> apareció en el DOM dentro del tiempo esperado.")
+        return []
+
+    # Pequeña espera adicional: el <select> puede pintarse vacío primero y
+    # poblarse con las <option> un instante después.
+    page.wait_for_timeout(1500)
+
+    resultado = page.evaluate(
+        """() => {
+            const norm = s => (s || '').toLowerCase();
+            const candidatos = Array.from(document.querySelectorAll('select'));
+
+            let elegido = candidatos.find(sel => {
+                const contenedor = sel.closest('div, fieldset, li') || sel.parentElement;
+                const texto = norm(contenedor ? contenedor.innerText : '');
+                return texto.includes('tramite') || texto.includes('trámite');
+            });
+
+            if (!elegido) {
+                elegido = candidatos.find(s => s.offsetParent !== null) || candidatos[0];
+            }
+            if (!elegido) return { encontrado: false, opciones: [] };
+
+            return {
+                encontrado: true,
+                opciones: Array.from(elegido.options)
+                    .map(o => (o.text || o.innerText || '').trim())
+                    .filter(t => t !== '')
+            };
+        }"""
+    )
+
+    if not resultado.get("encontrado"):
+        log("❌ No se pudo identificar el <select> de Trámite en la página.")
+        return []
+
+    return resultado["opciones"]
+
 
 def main():
     from playwright.sync_api import sync_playwright
-    
-    log("🤖 Iniciando prueba con filtrado estricto para Trámite...")
-    with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=True,
-            args=["--no-sandbox","--disable-setuid-sandbox","--disable-dev-shm-usage",
-                  "--disable-gpu","--single-process","--no-zygote"]
-        )
-        page = browser.new_context(
-            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36",
-            viewport={"width": 1280, "height": 800}
-        ).new_page()
 
-        try:
-            verificar_citas(page)
-        except Exception as e:
-            log(f"⚠️ Error en ejecución: {e}")
-        finally:
-            browser.close()
+    CICLOS = 3
+    ESPERA_ENTRE_CICLOS = 120  # segundos, igual que en la versión que ya corre en Railway
 
-    log("✅ Captura finalizada.")
+    for ciclo in range(CICLOS):
+        log(f"🤖 Verificación iniciada (Ciclo {ciclo + 1}/{CICLOS})")
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(
+                headless=HEADLESS,
+                slow_mo=SLOW_MO,
+                args=["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage", "--disable-gpu"]
+            )
+            page = browser.new_context(
+                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36",
+                viewport={"width": 1280, "height": 800}
+            ).new_page()
+
+            try:
+                log("Cargando página...")
+                page.goto(URL_DIAN, wait_until="domcontentloaded", timeout=60000)
+
+                click_por_texto(page, "Agendar cita")
+                click_por_texto(page, "PERSONA NATURAL")
+                click_por_texto(page, "VIDEO")
+                click_por_texto(page, "Autogestión")
+
+                log("Leyendo opciones del campo Trámite...")
+                opciones = obtener_opciones_tramite(page)
+                log(f"📋 Total de opciones encontradas: {len(opciones)}")
+                for op in opciones:
+                    log(f"   - {op}")
+
+                log("Buscando coincidencias para notificar...")
+                for frase, token, canal in REGLAS_NOTIFICACION:
+                    coincidencias = [op for op in opciones if frase in op.lower()]
+                    if coincidencias:
+                        log(f"✅ Coincidencia para '{frase}': {coincidencias}")
+                        mensaje = (
+                            f"🚨 *¡Cita disponible!*\n\n"
+                            + "\n".join(coincidencias)
+                            + f"\n\nEntra ya: {URL_DIAN}"
+                        )
+                        enviar_telegram(token, canal, mensaje)
+                    else:
+                        log(f"❌ Sin coincidencia para '{frase}'")
+
+                # input() se salta en Railway: ahí no hay teclado/terminal esperando,
+                # y dejar un input() bloqueado significaría que el proceso nunca
+                # termina. Solo es útil cuando corres esto tú mismo en local.
+                if not HEADLESS:
+                    input("Presiona Enter para cerrar el navegador...")
+
+            except Exception as e:
+                log(f"❌ Error: {e}")
+                if not HEADLESS:
+                    input("Presiona Enter para cerrar el navegador...")
+            finally:
+                browser.close()
+
+        if ciclo < CICLOS - 1:
+            log(f"⏳ Esperando {ESPERA_ENTRE_CICLOS} segundos para el siguiente ciclo...")
+            time.sleep(ESPERA_ENTRE_CICLOS)
+
+    log("✅ Verificación finalizada.")
+
 
 if __name__ == "__main__":
     main()
