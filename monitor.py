@@ -1,4 +1,4 @@
-import os, time, json, unicodedata, urllib.request, urllib.error
+import os, re, time, json, unicodedata, urllib.request, urllib.error
 from datetime import datetime, timedelta
 
 URL_DIAN = "https://agendamiento.dian.gov.co/"
@@ -30,6 +30,33 @@ def quitar_tildes(s):
     """Convierte 'Medellín'/'Bogotá' a 'medellin'/'bogota' para poder
     comparar sin importar si el sitio trae o no la tilde."""
     return ''.join(c for c in unicodedata.normalize('NFD', s) if unicodedata.category(c) != 'Mn')
+
+
+# La opción debe traer la ciudad Y al menos una de estas palabras (sin tildes,
+# en minúscula; se acepta singular o plural). Antes la opción era "Solicitud de
+# devolución y/o compensación persona natural"; ahora incluye "Vehículos
+# eléctricos o Híbridos", y solo esas deben disparar la alerta.
+PALABRAS_CLAVE = ["vehiculo", "electrico", "hibrido"]
+
+
+def tiene_palabra_clave(opcion):
+    texto = quitar_tildes(opcion.lower())
+    return any(re.search(rf"\b{k}s?\b", texto) for k in PALABRAS_CLAVE)
+
+
+def coincide_ciudad(ciudad, opcion):
+    """True si la opción trae la ciudad como PALABRA COMPLETA (sin importar tildes
+    ni mayúsculas) Y además alguna palabra clave de PALABRAS_CLAVE."""
+    texto = quitar_tildes(opcion.lower())
+    if re.search(rf"\b{re.escape(ciudad)}\b", texto) is None:
+        return False
+    return tiene_palabra_clave(opcion)
+
+
+def escapar_markdown(texto):
+    """Telegram (Markdown clásico) responde HTTP 400 si el texto trae _ * ` [ sin
+    cerrar. Los nombres de trámite ahora son largos y pueden traerlos."""
+    return re.sub(r"([_*`\[])", r"\\\1", texto)
 
 
 def log(msg):
@@ -214,7 +241,7 @@ def main():
 
                 log("Buscando coincidencias para notificar...")
                 for ciudad, token, canal in REGLAS_NOTIFICACION:
-                    coincidencias = [op for op in opciones if ciudad in quitar_tildes(op.lower())]
+                    coincidencias = [op for op in opciones if coincide_ciudad(ciudad, op)]
                     if coincidencias:
                         log(f"✅ Coincidencia para '{ciudad}': {coincidencias}")
                         mensaje = (
@@ -225,13 +252,18 @@ def main():
                             f"Seleccionar ciudad en lista desplegable del campo Trámite -> Siguiente -> "
                             f"Seleccionar fecha y hora -> Resolver Captcha + agregar cedula + aceptar "
                             f"condiciones -> Siguiente.\n\n"
-                            f"🏙️ *Opción(es) encontrada(s):*\n" + "\n".join(coincidencias) + "\n\n"
+                            f"🏙️ *Opción(es) encontrada(s):*\n" + "\n".join(escapar_markdown(c) for c in coincidencias) + "\n\n"
                             f"⚠️ *¡Diligenciar información de forma RÁPIDA!*\n\n"
                             f"_Detectado: {ahora}_"
                         )
                         enviar_telegram(token, canal, mensaje)
                     else:
-                        log(f"❌ Sin coincidencia para '{ciudad}'")
+                        ignoradas = [op for op in opciones
+                                     if re.search(rf"\b{re.escape(ciudad)}\b", quitar_tildes(op.lower()))]
+                        if ignoradas:
+                            log(f"❌ '{ciudad}' aparece pero SIN palabras clave (se ignora): {ignoradas}")
+                        else:
+                            log(f"❌ Sin coincidencia para '{ciudad}'")
 
                 # input() se salta en Railway: ahí no hay teclado/terminal esperando,
                 # y dejar un input() bloqueado significaría que el proceso nunca
