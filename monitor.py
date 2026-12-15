@@ -26,7 +26,8 @@ REGLAS_NOTIFICACION = [
     ("cali",        TELEGRAM_TOKEN_CALI,        TELEGRAM_CHANNEL_CALI),
     ("bucaramanga", TELEGRAM_TOKEN_BUCARAMANGA, TELEGRAM_CHANNEL_BUCARAMANGA),
 ]
-
+if TELEGRAM_TOKEN_MANIZALES and TELEGRAM_CHANNEL_MANIZALES:
+    REGLAS_NOTIFICACION.append(("manizales", TELEGRAM_TOKEN_MANIZALES, TELEGRAM_CHANNEL_MANIZALES))
 
 def quitar_tildes(s):
     """Convierte 'Medellín'/'Bogotá' a 'medellin'/'bogota' para poder
