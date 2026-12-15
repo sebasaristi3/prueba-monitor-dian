@@ -14,6 +14,8 @@ TELEGRAM_TOKEN_CALI         = os.environ["TELEGRAM_TOKEN_CALI"]
 TELEGRAM_CHANNEL_CALI       = os.environ["TELEGRAM_CHANNEL_CALI"]
 TELEGRAM_TOKEN_BUCARAMANGA  = os.environ["TELEGRAM_TOKEN_BUCARAMANGA"]
 TELEGRAM_CHANNEL_BUCARAMANGA = os.environ["TELEGRAM_CHANNEL_BUCARAMANGA"]
+TELEGRAM_TOKEN_MANIZALES    = os.environ.get("TELEGRAM_TOKEN_MANIZALES")
+TELEGRAM_CHANNEL_MANIZALES  = os.environ.get("TELEGRAM_CHANNEL_MANIZALES")
 
 # Reglas: (ciudad a buscar -- SIN tildes, ver quitar_tildes() -- token del bot,
 # canal al que avisar). Cada ciudad tiene su propio bot de Telegram. Agregar
